@@ -1,0 +1,104 @@
+{
+  "slug": "dns",
+  "title": "DNS",
+  "module": "networking",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-29",
+  "summary": "How names become addresses, how caching and TTLs shape it, and how DNS is used to route traffic and fail over.",
+  "prerequisites": ["request-lifecycle"],
+  "objectives": [
+    "Explain the DNS hierarchy and how a resolver finds an answer.",
+    "Name the common record types and what they are for.",
+    "Explain TTLs and why they trade freshness against load and speed.",
+    "Describe DNS-based load balancing, geo-routing and failover, and their limits."
+  ],
+  "problem": [
+    { "type": "p", "text": "Machines are reached by IP address, but people and configuration use names. The **Domain Name System** is the distributed database that maps names to addresses and other data. Every first request to a site depends on it, so it is both a performance factor and a classic single point of failure." },
+    { "type": "p", "text": "Because the data is cached all over the world, you cannot change it instantly. That makes DNS useful for coarse traffic steering but a poor tool for fast, fine-grained failover." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 220, "alt": "A client asks a recursive resolver. On a cache miss the resolver asks a root server, then a top-level domain server, then the domain's authoritative server, and caches the answer.", "caption": "Resolution walks down the hierarchy once, then answers come from the resolver's cache.",
+      "nodes": [
+        { "id": "c", "label": "Client", "x": 10, "y": 90, "w": 100 },
+        { "id": "r", "label": "Resolver", "sub": "caches answers", "x": 160, "y": 90, "w": 120, "kind": "accent" },
+        { "id": "root", "label": "Root", "x": 360, "y": 10, "w": 100 },
+        { "id": "tld", "label": "TLD (.com)", "x": 360, "y": 90, "w": 110 },
+        { "id": "auth", "label": "Authoritative", "sub": "example.com", "x": 360, "y": 160, "w": 130 }
+      ],
+      "edges": [ { "from": "c", "to": "r", "label": "name?" }, { "from": "r", "to": "root" }, { "from": "r", "to": "tld" }, { "from": "r", "to": "auth" } ] },
+    { "type": "steps", "items": [
+      "The client asks its **recursive resolver** (often run by the ISP or a public provider).",
+      "If the resolver has a fresh cached answer, it returns it. Otherwise it asks a **root** server, which points to the servers for the top-level domain (`.com`).",
+      "The TLD server points to the domain's **authoritative** name servers.",
+      "The authoritative server returns the record. The resolver caches it for its **TTL** and answers the client."
+    ] },
+    { "type": "h", "text": "Records you should know" },
+    { "type": "list", "items": [
+      "**A / AAAA:** a name to an IPv4 / IPv6 address.",
+      "**CNAME:** one name is an alias for another (the target is then resolved).",
+      "**NS:** which name servers are authoritative for a zone.",
+      "**MX:** where to deliver email. **TXT:** free text, used for domain verification and email policy.",
+      "**SRV:** host and port for a named service."
+    ] },
+    { "type": "h", "text": "TTL and caching" },
+    { "type": "p", "text": "Each record carries a **time to live**. Short TTLs (seconds to minutes) let changes spread quickly but increase query load and lookup latency. Long TTLs (hours) are fast and cheap but slow to change. A common practice is to lower the TTL **before** a planned migration, then raise it again afterwards." },
+    { "type": "h", "text": "Steering traffic with DNS" },
+    { "type": "list", "items": [
+      "**Round-robin DNS:** several A records for one name. Simple, but it has no idea whether servers are healthy.",
+      "**Geo or latency routing:** the authoritative server answers differently depending on where the resolver is, sending users to a nearby region.",
+      "**Health-checked failover:** the provider stops returning an unhealthy address. Still bounded by TTL and by clients and resolvers that ignore or extend it."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**Moving a service to a new region with little downtime.**" },
+    { "type": "steps", "items": [
+      "Today `api.example.com` has a TTL of 3600 seconds. If you switch the record now, some users keep the old address for up to an hour.",
+      "A day before the move, lower the TTL to 60 seconds and wait at least the old TTL (one hour) so every resolver picks up the short value.",
+      "Bring up the new region and test it through its own temporary name.",
+      "Change the record. Within about a minute most users reach the new region; a few resolvers may take longer.",
+      "Keep the old region running for a while, then raise the TTL again. For faster, finer control, put a load balancer or anycast address in front, so the DNS answer never has to change."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Short TTL", "gain": "Fast changes and failover.", "cost": "More queries, extra lookup latency, and more dependence on the DNS provider's availability." },
+    { "choice": "Long TTL", "gain": "Fewer lookups and resilience to short DNS outages.", "cost": "Changes and failover take hours to spread." },
+    { "choice": "DNS-based load balancing", "gain": "Needs no extra hardware and works across regions.", "cost": "Coarse, cached, and not aware of real load." },
+    { "choice": "Anycast IP addresses", "gain": "One address that routes to the nearest site, with failover handled by the network.", "cost": "More complex to operate, and connection stability needs care." }
+  ],
+  "failures": [
+    { "scenario": "DNS provider outage", "impact": "Names stop resolving for everyone whose cache has expired, even though your servers are fine.", "mitigation": "Use more than one provider or independent name servers, and sensible TTLs." },
+    { "scenario": "Stale cache after a change", "impact": "Some users keep reaching the old address for as long as the old TTL, and some resolvers ignore low TTLs.", "mitigation": "Lower TTLs ahead of time and keep the old endpoint running until traffic drains." },
+    { "scenario": "Misconfiguration", "impact": "A wrong record or deleted zone takes a whole service offline, and the effect lasts for the TTL.", "mitigation": "Manage records as code, review changes, and protect critical zones." },
+    { "scenario": "DNS used as the only failover", "impact": "Failover takes minutes, while users see errors.", "mitigation": "Use health-checked load balancers for fast failover, and DNS for coarse regional steering." }
+  ],
+  "realWorld": [
+    { "tech": "Amazon Route 53", "usage": "Offers weighted, latency-based, geolocation and failover routing policies with health checks." },
+    { "tech": "Cloudflare and Google Public DNS", "usage": "Large public resolvers, and in Cloudflare's case also an authoritative DNS service, using anycast for resilience." },
+    { "tech": "Kubernetes service discovery", "usage": "Cluster DNS lets services find each other by name, with short TTLs because addresses change often." }
+  ],
+  "interview": {
+    "expect": [
+      "How does DNS work, and what is cached where?",
+      "How would you route users to the nearest region?",
+      "How would you fail over to another region, and how fast?"
+    ],
+    "listenFor": [
+      "You mention the resolver cache and TTL as the limit on how fast changes spread.",
+      "You separate coarse steering (DNS) from fast failover (load balancer, anycast).",
+      "You treat DNS as a dependency that can fail."
+    ]
+  },
+  "quiz": [
+    { "q": "You are about to migrate a service by changing its DNS record, and the TTL is one hour. What should you do first?", "choices": ["Nothing; the change is instant", "Lower the TTL and wait at least the old TTL before switching", "Raise the TTL to a day", "Delete the record and recreate it"], "answer": 1, "why": "Resolvers cache the old record for up to an hour. Lowering the TTL ahead of time, and waiting for the old value to expire everywhere, makes the later switch fast." },
+    { "q": "Which record type makes one name an alias for another?", "choices": ["A", "MX", "CNAME", "NS"], "answer": 2, "why": "A CNAME points a name at another name, which is then resolved. A gives an address, MX is for mail, and NS lists name servers." },
+    { "q": "Why is DNS a poor tool for fast failover on its own?", "choices": ["It cannot return multiple addresses", "Answers are cached by resolvers and clients, so changes take as long as the TTL or more", "It only works for IPv6", "It encrypts all traffic"], "answer": 1, "why": "Caching means a change reaches users gradually, and some resolvers hold records longer than the TTL. Fast failover needs a load balancer or anycast." }
+  ],
+  "related": { "concepts": ["DNS", "TTL", "anycast"] },
+  "references": [
+    { "title": "RFC 1034: Domain names, concepts and facilities", "url": "https://www.rfc-editor.org/rfc/rfc1034", "note": "the original design", "checked": "2026-11-29" },
+    { "title": "RFC 1035: Domain names, implementation and specification", "url": "https://www.rfc-editor.org/rfc/rfc1035", "note": "record formats and protocol", "checked": "2026-11-29" },
+    { "title": "AWS Route 53: Choosing a routing policy", "url": "https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/routing-policy.html", "note": "weighted, latency and failover routing", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

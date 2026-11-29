@@ -1,0 +1,95 @@
+{
+  "slug": "hot-keys",
+  "title": "Hot keys and hot partitions",
+  "module": "caching-and-cdns",
+  "level": "advanced",
+  "minutes": 12,
+  "written": "2026-11-29",
+  "summary": "When one key gets far more traffic than the rest, adding servers does not help. How to detect and spread such load.",
+  "prerequisites": ["invalidation-and-stampedes"],
+  "objectives": [
+    "Explain why a hot key limits a partitioned system however many nodes it has.",
+    "Detect hot keys with counters and sampling.",
+    "Apply mitigations: local caching, replication of hot keys, key splitting and request coalescing.",
+    "Reason about the trade-offs between read and write hot spots."
+  ],
+  "problem": [
+    { "type": "p", "text": "A cluster spreads keys across nodes so that load is shared. That only works if the keys are equally popular. When a celebrity posts, a product goes viral or a counter is updated by everyone, a single key can receive more traffic than one node can handle. Adding nodes does not help, because every request for that key still goes to the one node that owns it." },
+    { "type": "p", "text": "This is the difference between **balanced keys** and **balanced load**. Averages hide it: a cluster at 20% average utilisation can still have one node at 100% and failing." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 220, "alt": "Four cache nodes where one node owns a very popular key and is overloaded while the others are idle. With the hot key replicated to every node, the load is spread across all four.", "caption": "Partitioning balances keys, not requests. A single hot key stays on one node.",
+      "nodes": [
+        { "id": "c", "label": "Clients", "x": 10, "y": 85, "w": 100 },
+        { "id": "n1", "label": "Node 1", "sub": "owns hot key", "x": 250, "y": 10, "w": 130, "kind": "bad" },
+        { "id": "n2", "label": "Node 2", "sub": "idle", "x": 250, "y": 75, "w": 130 },
+        { "id": "n3", "label": "Node 3", "sub": "idle", "x": 250, "y": 140, "w": 130 },
+        { "id": "r", "label": "Replicate hot key", "x": 450, "y": 75, "w": 170, "kind": "ok" }
+      ],
+      "edges": [ { "from": "c", "to": "n1", "label": "90% of traffic" }, { "from": "c", "to": "n2" }, { "from": "c", "to": "n3" }, { "from": "n1", "to": "r", "dashed": true } ] },
+    { "type": "h", "text": "Finding hot keys" },
+    { "type": "p", "text": "Count requests per key in a sliding window. At large scale, sample requests, or use a probabilistic structure such as a count-min sketch to track heavy hitters in small memory. Alert when one key exceeds a share of a node's capacity, and watch per-node load for imbalance." },
+    { "type": "h", "text": "Spreading reads of a hot key" },
+    { "type": "list", "items": [
+      "**Local (in-process) cache** with a very short TTL, such as one second. Each application server answers most requests itself. A second of staleness cuts the load by orders of magnitude.",
+      "**Replicate hot keys** to several nodes, and have clients choose one at random. Mark popular keys automatically, or ahead of events.",
+      "**Request coalescing** so that concurrent requests for one key trigger a single fetch.",
+      "**CDN or edge caching** for public content."
+    ] },
+    { "type": "h", "text": "Spreading writes to a hot key" },
+    { "type": "p", "text": "A counter updated by thousands of clients, such as likes on a viral post, can saturate one row or key. **Split the key** into N shards (`likes:42:0` to `likes:42:9`). Each write picks a random shard, and a read sums them (or a background job aggregates them). Throughput scales roughly by N, at the cost of a more expensive read and a delayed or approximate total." },
+    { "type": "h", "text": "Partition design" },
+    { "type": "p", "text": "Avoid partition keys with natural skew, such as a date (all today's writes hit one partition) or a tenant ID where one tenant dominates. Adding a **random or hashed suffix** to a hot partition key spreads it across partitions." }
+  ],
+  "example": [
+    { "type": "p", "text": "**A social app** where one celebrity profile gets 200,000 reads per second. One cache node handles 50,000 reads per second." },
+    { "type": "steps", "items": [
+      "Detect: sampling shows one key accounting for 60% of the cluster's traffic, and its node is at 400% of capacity while others are near 10%.",
+      "Add a 1 second in-process cache in each of 100 app servers. Each server now fetches the key once per second, so the cache node sees 100 requests per second for this key instead of 200,000.",
+      "The like counter on the celebrity's latest post is also hot. Split it into 16 shards. Writes spread across 16 keys, and a background job sums them for display every second.",
+      "Cost: the displayed like count can lag by up to a second. For this feature that is acceptable."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Short local caches", "gain": "Removes most reads of the hot key from the shared tier.", "cost": "Brief staleness and extra memory in every server." },
+    { "choice": "Replicating hot keys", "gain": "Spreads load across nodes.", "cost": "Invalidation must reach all copies, and detection must be reliable." },
+    { "choice": "Splitting counters", "gain": "Scales write throughput.", "cost": "Reads must aggregate, and totals are delayed or approximate." },
+    { "choice": "Adding random key suffixes", "gain": "Even partition load.", "cost": "Range queries and lookups by the original key need extra work." }
+  ],
+  "failures": [
+    { "scenario": "Node falls over under one key", "impact": "The owner of the hot key fails, its load moves to the next node, which then fails too, cascading.", "mitigation": "Protect with local caches and rate limits, and spread the key before failover." },
+    { "scenario": "Hotness is detected too late", "impact": "A viral event arrives faster than any manual response.", "mitigation": "Automatic detection with quick replication, plus default local caching for read-heavy keys." },
+    { "scenario": "Replicated hot key goes stale", "impact": "An update reaches only some copies, so users see different values.", "mitigation": "Use short TTLs or versioned keys, and broadcast invalidations." },
+    { "scenario": "Skewed partition key", "impact": "Time-based keys send all current writes to one partition.", "mitigation": "Choose a key with high cardinality, or prefix with a hash or bucket." }
+  ],
+  "realWorld": [
+    { "tech": "DynamoDB adaptive capacity", "usage": "Shifts throughput toward hot partitions, but guidance still advises high-cardinality partition keys and write sharding for hot counters." },
+    { "tech": "Twitter and Facebook caching tiers", "usage": "Use replication and local caches for extremely popular objects." },
+    { "tech": "Redis cluster hash slots", "usage": "A single key always lives in one slot on one node, so hot keys need client-side techniques." }
+  ],
+  "interview": {
+    "expect": [
+      "What if one key receives most of the traffic?",
+      "How would you implement a counter that millions of users update?",
+      "How do you detect an imbalanced partition?"
+    ],
+    "listenFor": [
+      "You see that more nodes alone do not fix a hot key.",
+      "You offer separate answers for hot reads and hot writes.",
+      "You state the cost of each fix, such as staleness or read amplification."
+    ]
+  },
+  "quiz": [
+    { "q": "Why doesn't adding cache nodes fix a single hot key?", "choices": ["Keys are replicated automatically","Nodes are slow","The key still lives on one node, which receives all of its requests","TTL is too short"], "answer": 2, "why": "Partitioning divides keys, not the traffic to one key, so the owning node stays overloaded." },
+    { "q": "A viral post's like counter is write-hot. Which technique helps?", "choices": ["Splitting the counter into several shard keys and summing them on read","A longer TTL","A bigger cache","Using LRU"], "answer": 0, "why": "Writes are spread over N keys, which increases throughput roughly N times, with reads aggregating the pieces." },
+    { "q": "What does a 1 second in-process cache do for a very hot read key?", "choices": ["Deletes the key","Nothing","Makes it consistent","Cuts requests to the shared tier to about one per server per second"], "answer": 3, "why": "Each server serves most requests locally and refreshes once per second, so the shared tier's load is bounded by the number of servers." },
+    { "q": "Why is a date a poor partition key for incoming writes?", "choices": ["Dates are too long","All writes for the current date land in one partition","Dates cannot be hashed","It forces replication"], "answer": 1, "why": "Time-based keys concentrate current traffic on one partition, creating a hot spot while older partitions sit idle." }
+  ],
+  "related": { "concepts": ["hot key", "hot partition", "heavy hitters"] },
+  "references": [
+    { "title": "AWS DynamoDB: Designing partition keys to distribute your workload evenly", "url": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/bp-partition-key-design.html", "note": "high-cardinality keys and write sharding", "checked": "2026-11-29" },
+    { "title": "Cormode and Muthukrishnan: An improved data stream summary, the count-min sketch", "url": "https://dl.acm.org/doi/10.1016/j.jalgor.2003.12.001", "note": "tracking heavy hitters in small memory", "checked": "2026-11-29" },
+    { "title": "Redis: Cluster specification", "url": "https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/", "note": "hash slots and key placement", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

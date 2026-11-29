@@ -1,0 +1,101 @@
+{
+  "slug": "raft-and-paxos",
+  "title": "Consensus: Raft and Paxos",
+  "module": "consistency",
+  "level": "advanced",
+  "minutes": 20,
+  "written": "2026-11-29",
+  "summary": "How a group of unreliable machines agrees on one sequence of decisions, using Raft as the worked model and Paxos as context.",
+  "prerequisites": ["leader-election", "quorums"],
+  "objectives": [
+    "State the consensus problem and why it underlies replicated logs and leader election.",
+    "Describe Raft: terms, leader election, log replication and commit by majority.",
+    "Explain why a majority quorum prevents two different decisions.",
+    "Place Paxos, Multi-Paxos, ZAB and Raft relative to each other, and know what consensus costs."
+  ],
+  "problem": [
+    { "type": "p", "text": "Many hard problems reduce to getting several machines to **agree** on one thing despite crashes and lost messages: who is leader, what the next entry in the log is, which transaction committed. If they can agree on an ordered **log** of commands, and every machine applies it in order, then all replicas end up in the same state. This is **state machine replication**." },
+    { "type": "p", "text": "**Consensus** protocols achieve this for a group of N nodes, as long as a majority is working and can communicate. They are the foundation of etcd, ZooKeeper, Consul and Spanner. Most applications do not implement them, but system designers must know what they guarantee and cost." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 230, "alt": "A client sends a command to the Raft leader. The leader appends it to its log and sends it to two followers. When a majority have stored it, the entry is committed, the leader applies it and replies to the client.", "caption": "Raft log replication: an entry is committed once a majority has stored it.",
+      "nodes": [
+        { "id": "c", "label": "Client", "x": 10, "y": 90, "w": 100 },
+        { "id": "l", "label": "Leader", "sub": "append, replicate", "x": 200, "y": 90, "w": 130, "kind": "accent" },
+        { "id": "f1", "label": "Follower 1", "sub": "stored", "x": 450, "y": 20, "w": 140, "kind": "ok" },
+        { "id": "f2", "label": "Follower 2", "sub": "stored", "x": 450, "y": 90, "w": 140, "kind": "ok" },
+        { "id": "f3", "label": "Follower 3", "sub": "slow or down", "x": 450, "y": 160, "w": 140, "kind": "bad" }
+      ],
+      "edges": [ { "from": "c", "to": "l", "label": "command" }, { "from": "l", "to": "f1" }, { "from": "l", "to": "f2" }, { "from": "l", "to": "f3", "dashed": true } ] },
+    { "type": "h", "text": "Raft in four ideas" },
+    { "type": "list", "items": [
+      "**Roles and terms:** each node is a follower, candidate or leader. Time is divided into numbered **terms**; each term has at most one leader.",
+      "**Leader election:** a follower that hears nothing from a leader for a randomised timeout becomes a candidate, increments the term and requests votes. A node votes for at most one candidate per term. A candidate with votes from a **majority** becomes leader. Randomised timeouts make split votes rare.",
+      "**Log replication:** clients send commands to the leader, which appends them to its log and sends them to followers. Once a **majority** have stored an entry, it is **committed**: the leader applies it and replies, and followers apply it when told.",
+      "**Safety:** a candidate can win only if its log is at least as up to date as the majority's. So any committed entry is present in every future leader's log, and no committed entry is ever lost or overwritten."
+    ] },
+    { "type": "h", "text": "Why a majority works" },
+    { "type": "p", "text": "Any two majorities of the same set of nodes overlap in at least one node. A decision made by one majority is therefore visible to anyone who later gathers another majority. In a group of 5, it tolerates 2 failures. In general, `N = 2f + 1` nodes tolerate `f` failures. Adding a 4th node to a group of 3 does not increase tolerance, since the majority becomes 3, and still tolerates only 1." },
+    { "type": "h", "text": "Paxos and relatives" },
+    { "type": "p", "text": "**Paxos** (Lamport) is the original, proven protocol for agreeing on a single value, with proposers, acceptors and two phases (prepare and accept). **Multi-Paxos** repeats it for a sequence of values and elects a stable leader to skip the first phase. It is notoriously hard to implement from the paper, which is why Raft was designed for understandability. **ZAB** (ZooKeeper) and Viewstamped Replication are close cousins. All share the majority-quorum idea." },
+    { "type": "h", "text": "What consensus costs" },
+    { "type": "list", "items": [
+      "**Latency:** every commit needs a round trip to a majority, so spread-out clusters are slow.",
+      "**Throughput:** a single leader serialises writes, so a group is limited to what one leader can handle. Scale by partitioning data into many independent groups.",
+      "**Availability:** without a majority, it stops making progress (consistency over availability).",
+      "**Group size:** keep it small (3 or 5). More nodes add latency, with little added safety."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**A 5-node etcd cluster** storing configuration for a Kubernetes cluster." },
+    { "type": "steps", "items": [
+      "Node A is leader in term 7. A client sets `replicas=10`. A appends the entry and sends it to B, C, D and E.",
+      "B and C confirm. With A, that is 3 of 5, a majority, so the entry is committed. A applies it and answers the client, without waiting for D and E, which are slow.",
+      "A's machine fails. B, C, D and E stop hearing from the leader. After randomised timeouts, C becomes a candidate in term 8 and asks for votes.",
+      "B and D vote for C, because C's log contains the committed entry. C wins 3 votes of 5 and becomes leader. The entry `replicas=10` is still there.",
+      "If two more nodes fail (leaving only 2 of 5), no leader can be elected, and the cluster stops accepting writes until a third node returns. It refuses rather than risk disagreement."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Consensus for coordination data", "gain": "Strong consistency and automatic leader failover.", "cost": "Extra latency per write, and unavailability without a majority." },
+    { "choice": "Larger groups (5 vs 3)", "gain": "Tolerates 2 failures instead of 1.", "cost": "More replication traffic, and slightly slower commits." },
+    { "choice": "Cross-region groups", "gain": "Survives the loss of a region.", "cost": "Commits cost cross-region round trips." },
+    { "choice": "Using a library or service instead of implementing it", "gain": "Avoids subtle bugs.", "cost": "A dependency, and limited control." }
+  ],
+  "failures": [
+    { "scenario": "Loss of majority", "impact": "The cluster cannot elect a leader or commit, so it is unavailable for writes.", "mitigation": "Spread nodes over failure domains, and monitor and replace failed nodes fast." },
+    { "scenario": "Leader flapping", "impact": "Network jitter or slow disks cause repeated elections, and throughput collapses.", "mitigation": "Tune election timeouts to network latency, and use fast disks for the log." },
+    { "scenario": "Slow disk on the leader", "impact": "Every commit waits for fsync, so latency spikes cluster-wide.", "mitigation": "Dedicated low-latency storage for the consensus log." },
+    { "scenario": "Using the consensus group as a general database", "impact": "It is overloaded with data and write volume it was never meant to handle.", "mitigation": "Store only small coordination state in it, and keep bulk data elsewhere." }
+  ],
+  "realWorld": [
+    { "tech": "etcd and Consul", "usage": "Raft-based stores for configuration, service discovery and locks." },
+    { "tech": "ZooKeeper", "usage": "Uses ZAB, a Paxos-like protocol, for coordination in Kafka (earlier versions), HBase and others." },
+    { "tech": "CockroachDB, TiKV and Spanner", "usage": "Run many consensus groups, one per data range, to scale." }
+  ],
+  "interview": {
+    "expect": [
+      "How does Raft elect a leader and replicate a log?",
+      "Why does consensus need a majority?",
+      "How many failures does a 5-node cluster tolerate?"
+    ],
+    "listenFor": [
+      "You describe terms, votes, and commit after majority acknowledgement.",
+      "You explain the overlap property of majorities.",
+      "You know the costs: latency, a single-leader throughput limit, and loss of availability without a majority."
+    ]
+  },
+  "quiz": [
+    { "q": "How many node failures can a 5-node Raft cluster tolerate while still making progress?", "choices": ["2","1","3","4"], "answer": 0, "why": "A majority is 3 of 5, so up to 2 nodes may fail." },
+    { "q": "When is a Raft log entry committed?", "choices": ["When the leader writes it locally","When the client retries","When all nodes have stored it","When a majority of nodes have stored it"], "answer": 3, "why": "A majority guarantees that any future leader's quorum will include a node holding the entry." },
+    { "q": "Why does a 4-node group not tolerate more failures than a 3-node one?", "choices": ["Four is unlucky","The majority of 4 is 3, so it still tolerates only 1 failure","It tolerates 2","Groups must be odd by law"], "answer": 1, "why": "Tolerance is floor((N−1)/2). For 3 and 4 nodes that is 1, so the 4th node adds cost without extra tolerance." },
+    { "q": "What protects Raft from losing a committed entry on leader change?", "choices": ["Faster clocks","Always electing the oldest node","A candidate must have a log at least as up to date as a majority to win","Disabling followers"], "answer": 2, "why": "Because a committed entry is on a majority, and the winner must be at least as current as a majority, the winner holds every committed entry." }
+  ],
+  "related": { "concepts": ["Raft", "Paxos", "consensus"] },
+  "references": [
+    { "title": "Ongaro and Ousterhout, In search of an understandable consensus algorithm (Raft)", "url": "https://raft.github.io/raft.pdf", "note": "the Raft paper", "checked": "2026-11-29" },
+    { "title": "The Raft consensus algorithm (visualisation and resources)", "url": "https://raft.github.io/", "note": "an interactive visualisation", "checked": "2026-11-29" },
+    { "title": "Lamport, Paxos made simple", "url": "https://lamport.azurewebsites.net/pubs/paxos-simple.pdf", "note": "the Paxos protocol in plain language", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

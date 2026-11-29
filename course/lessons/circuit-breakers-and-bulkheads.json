@@ -1,0 +1,100 @@
+{
+  "slug": "circuit-breakers-and-bulkheads",
+  "title": "Circuit breakers and bulkheads",
+  "module": "reliability",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-29",
+  "summary": "Containing failure: stop calling a dependency that is failing, and give each dependency its own resources so one cannot sink the rest.",
+  "prerequisites": ["retries-and-backoff"],
+  "objectives": [
+    "Describe the closed, open and half-open states of a circuit breaker.",
+    "Explain what a bulkhead isolates, and how to implement one.",
+    "Explain how a slow dependency causes a cascading failure.",
+    "Combine breakers, timeouts, bulkheads and fallbacks into a failure-containment design."
+  ],
+  "problem": [
+    { "type": "p", "text": "A dependency that fails fast is easy to handle. One that becomes **slow** is dangerous. Each call to it holds a thread or connection for seconds. The caller's worker pool fills with waiting requests, so it cannot serve anything else, including requests that do not need the slow dependency. Its own callers then slow down, and the failure spreads upward: a **cascading failure**." },
+    { "type": "p", "text": "Two ideas stop it. A **circuit breaker** stops calling something that is failing, so callers fail fast and the dependency gets time to recover. A **bulkhead** (named after a ship's watertight compartments) limits how much of your capacity any one dependency can use." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 230, "alt": "A circuit breaker has three states. Closed passes calls through and counts failures. When failures pass a threshold it opens and rejects calls immediately. After a wait it becomes half-open and lets a few trial calls through, closing again if they succeed or reopening if they fail.", "caption": "Closed to open on failures, half-open to test recovery.",
+      "nodes": [
+        { "id": "c", "label": "Closed", "sub": "calls pass, failures counted", "x": 10, "y": 80, "w": 190, "h": 54, "kind": "ok" },
+        { "id": "o", "label": "Open", "sub": "fail fast, no calls", "x": 410, "y": 20, "w": 200, "h": 54, "kind": "bad" },
+        { "id": "h", "label": "Half-open", "sub": "a few trial calls", "x": 410, "y": 150, "w": 200, "h": 54, "kind": "accent" }
+      ],
+      "edges": [ { "from": "c", "to": "o", "label": "too many failures" }, { "from": "o", "to": "h", "label": "after a wait" }, { "from": "h", "to": "c", "label": "trials succeed" }, { "from": "h", "to": "o", "label": "a trial fails", "dashed": true } ] },
+    { "type": "h", "text": "Circuit breaker" },
+    { "type": "list", "items": [
+      "**Closed (normal):** calls go through. The breaker watches failures and slow calls over a window (for example 50% failing over the last 20 calls).",
+      "**Open:** when the threshold is crossed, calls are **rejected immediately** without touching the dependency, for a cool-down period (say 30 seconds). Callers get a fast error or a fallback, and the dependency is relieved of load.",
+      "**Half-open:** after the cool-down, a few trial calls are allowed. If they succeed, the breaker closes. If they fail, it reopens."
+    ] },
+    { "type": "p", "text": "Count **slow** calls as failures too, since slowness is what causes the pile-up. Keep breaker state per dependency (and often per host)." },
+    { "type": "h", "text": "Bulkheads" },
+    { "type": "p", "text": "Give each dependency its own **bounded pool** of threads, connections or concurrent-call permits. If the recommendations service hangs, it can use up only its own 20 slots, and the other 180 slots still serve checkout and search. The same idea applies at larger scale: separate clusters per tenant tier, or per feature, so one noisy customer or bad feature cannot consume everything." },
+    { "type": "h", "text": "Fallbacks" },
+    { "type": "p", "text": "When the breaker is open or the bulkhead is full, return something useful: a cached value, a default, an empty list with a message, or a reduced feature. Decide in advance which features are **essential** (checkout) and which are **optional** (recommendations), so optional ones degrade quietly." },
+    { "type": "h", "text": "Putting it together" },
+    { "type": "steps", "items": [
+      "A **timeout** bounds each call.",
+      "A **bulkhead** bounds concurrency per dependency.",
+      "A **circuit breaker** stops calls to a dependency that is persistently failing.",
+      "A **fallback** keeps the user experience going.",
+      "**Retries** (carefully) cover brief blips, inside the breaker's view."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**A product page** calls the catalogue (essential), reviews (optional) and recommendations (optional), using a pool of 200 threads." },
+    { "type": "steps", "items": [
+      "The recommendations service starts taking 10 seconds to respond. Without protection, each page view holds a thread for 10 seconds. At 50 views per second, all 200 threads are stuck within 4 seconds, and the whole site is down, even though the catalogue is healthy.",
+      "With a **bulkhead** of 20 concurrent calls to recommendations, at most 20 threads can be stuck. The other 180 serve everything else.",
+      "With a **circuit breaker**, after about 20 slow calls the breaker opens. Page views skip recommendations immediately and show a cached 'popular items' list, so pages still load fast.",
+      "Every 30 seconds the breaker lets a few calls through. When recommendations recovers, the trials succeed and the breaker closes.",
+      "The outage that would have taken the site down became a small, invisible degradation."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Sensitive breaker thresholds", "gain": "Fast protection.", "cost": "May open on brief blips and drop good traffic." },
+    { "choice": "Lenient thresholds", "gain": "Fewer false trips.", "cost": "More damage before protection begins." },
+    { "choice": "Many small bulkheads", "gain": "Strong isolation.", "cost": "Idle capacity in one pool while another is full." },
+    { "choice": "Fallback responses", "gain": "Users keep a working product.", "cost": "Stale or reduced data, and fallback code to maintain and test." }
+  ],
+  "failures": [
+    { "scenario": "Cascading failure from a slow dependency", "impact": "Threads exhaust, and unrelated features fail.", "mitigation": "Timeouts, bulkheads and breakers." },
+    { "scenario": "Breaker flapping", "impact": "It opens and closes repeatedly under borderline load, causing unstable behaviour.", "mitigation": "Use a minimum number of calls, a sensible cool-down and a gradual half-open ramp." },
+    { "scenario": "Untested fallback", "impact": "The fallback itself fails or is wrong the first time it is needed.", "mitigation": "Exercise fallbacks regularly with fault injection." },
+    { "scenario": "Shared breaker across unrelated calls", "impact": "A failure in one endpoint trips the breaker for healthy ones.", "mitigation": "Scope breakers per dependency and per operation." }
+  ],
+  "realWorld": [
+    { "tech": "Netflix Hystrix and Resilience4j", "usage": "Libraries providing circuit breakers, bulkheads and fallbacks." },
+    { "tech": "Envoy and Istio outlier detection", "usage": "Eject failing hosts and cap concurrent connections and requests, at the proxy level." },
+    { "tech": "Release It! (Michael Nygard)", "usage": "The book that popularised circuit breakers and bulkheads as patterns." }
+  ],
+  "interview": {
+    "expect": [
+      "What if a downstream service becomes very slow?",
+      "How do you prevent a cascading failure?",
+      "Explain the circuit breaker pattern."
+    ],
+    "listenFor": [
+      "You explain how slowness exhausts resources.",
+      "You describe the three states and the half-open probe.",
+      "You pair breakers with bulkheads, timeouts and fallbacks."
+    ]
+  },
+  "quiz": [
+    { "q": "What does an open circuit breaker do?", "choices": ["Rejects calls immediately without contacting the dependency","Passes all calls","Retries forever","Deletes the dependency"], "answer": 0, "why": "Failing fast saves the caller's resources and gives the struggling dependency time to recover." },
+    { "q": "What is a bulkhead?", "choices": ["A cache","A firewall","A type of retry","A limit on the resources any one dependency may use, so it cannot starve the rest"], "answer": 3, "why": "Separate bounded pools mean one slow dependency can exhaust only its own share." },
+    { "q": "Why are slow calls counted as failures by a breaker?", "choices": ["They are always errors","Slowness ties up threads and is what causes cascading failure","They are cheaper","To reduce logging"], "answer": 1, "why": "A hung dependency is more dangerous than a quickly failing one, because each call holds resources for a long time." },
+    { "q": "What is the purpose of the half-open state?", "choices": ["To block everything","To double the timeout","To let a few trial calls test whether the dependency has recovered","To switch servers"], "answer": 2, "why": "It probes cautiously so the breaker can close again without flooding a dependency that may still be weak." }
+  ],
+  "related": { "concepts": ["circuit breaker", "bulkhead", "cascading failure"] },
+  "references": [
+    { "title": "Fowler: CircuitBreaker", "url": "https://martinfowler.com/bliki/CircuitBreaker.html", "note": "a concise description of the pattern", "checked": "2026-11-29" },
+    { "title": "Microsoft Azure Architecture Center: Circuit breaker pattern", "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker", "note": "states, thresholds and considerations", "checked": "2026-11-29" },
+    { "title": "Microsoft Azure Architecture Center: Bulkhead pattern", "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/bulkhead", "note": "isolating resources", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

@@ -1,0 +1,103 @@
+{
+  "slug": "retries-and-backoff",
+  "title": "Retries, timeouts and backoff",
+  "module": "reliability",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-29",
+  "summary": "How to retry without making things worse: deadlines, exponential backoff with jitter, retry budgets and hedging.",
+  "prerequisites": ["backpressure", "partial-failure"],
+  "objectives": [
+    "Decide which failures are worth retrying and which are not.",
+    "Set timeouts and deadlines that propagate through a call chain.",
+    "Apply exponential backoff with jitter and cap total retries.",
+    "Explain retry amplification across layers, retry budgets and hedged requests."
+  ],
+  "problem": [
+    { "type": "p", "text": "Many failures are brief: a dropped packet, a server restarting, a short overload. Retrying hides them from users, and it is the right default. But retries are also extra load, sent at the worst possible moment, by clients who all noticed the problem together." },
+    { "type": "p", "text": "A careless retry policy turns a small blip into an outage. A good one is bounded, spread out in time, and only used where repeating is safe." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 200, "alt": "A client retries a failing call with delays that double each time and have random jitter, giving up after a maximum number of attempts or when the overall deadline is reached.", "caption": "Wait longer each time, randomise, and stop at a limit.",
+      "nodes": [
+        { "id": "a", "label": "Try 1", "sub": "fails", "x": 10, "y": 70, "w": 90, "kind": "bad" },
+        { "id": "b", "label": "Wait", "sub": "~100 ms", "x": 130, "y": 70, "w": 90 },
+        { "id": "c", "label": "Try 2", "sub": "fails", "x": 250, "y": 70, "w": 90, "kind": "bad" },
+        { "id": "d", "label": "Wait", "sub": "~200 ms", "x": 370, "y": 70, "w": 90 },
+        { "id": "e", "label": "Try 3", "sub": "ok or give up", "x": 490, "y": 70, "w": 130, "kind": "ok" }
+      ],
+      "edges": [ { "from": "a", "to": "b" }, { "from": "b", "to": "c" }, { "from": "c", "to": "d" }, { "from": "d", "to": "e" } ] },
+    { "type": "h", "text": "What to retry" },
+    { "type": "list", "items": [
+      "**Retry:** timeouts, connection resets, `503`, `429` (after the delay it asks for) and other transient errors.",
+      "**Do not retry:** `400`, `401`, `403`, `404` and validation errors. Repeating a wrong request gives the same wrong answer.",
+      "**Only if safe:** non-idempotent writes may be retried only with an idempotency key. Reads and idempotent writes are always safe to repeat."
+    ] },
+    { "type": "h", "text": "Timeouts and deadlines" },
+    { "type": "p", "text": "Every remote call needs a **timeout**, or a hung dependency ties up threads forever. Better, pass an end-to-end **deadline** down the call chain: if a request has 800 ms left in total, a downstream call should not wait 2 seconds. Services should abandon work whose caller has already given up." },
+    { "type": "h", "text": "Exponential backoff with jitter" },
+    { "type": "p", "text": "Wait `base × 2^attempt` between tries (100 ms, 200 ms, 400 ms...), capped at a maximum. Then add **jitter**, randomising the delay (for example a uniform random value between 0 and the computed delay, called 'full jitter'). Without jitter, all clients that failed together retry together and hit the service in synchronised waves. Jitter spreads them out." },
+    { "type": "h", "text": "Retry amplification" },
+    { "type": "p", "text": "If each of 3 layers in a call chain retries 3 times, a failure at the bottom can create `3 × 3 × 3 = 27` requests for one user action, concentrated on the layer that is already failing. Mitigations:" },
+    { "type": "list", "items": [
+      "**Retry at one layer only**, typically the edge or the layer closest to the failure that understands it.",
+      "**Retry budgets:** allow retries to be at most about 10% of normal traffic. Once the budget is used, fail fast.",
+      "**Circuit breakers** (next lesson) stop calling a dependency that is clearly failing."
+    ] },
+    { "type": "h", "text": "Hedged requests" },
+    { "type": "p", "text": "For latency-sensitive **idempotent** reads, send a second copy to another replica if the first has not answered within, say, the 95th percentile latency, and use whichever returns first. It cuts tail latency for a small extra load (about 5%). Always cancel the loser." },
+    { "type": "p", "text": "Use the simulation to see what each retry setting does when responses are lost or slow." },
+    { "type": "scene", "ref": "failures" }
+  ],
+  "example": [
+    { "type": "p", "text": "**A mobile app** calls an API that calls a pricing service. The pricing service becomes slow." },
+    { "type": "steps", "items": [
+      "The user-facing deadline is 1 second. The API gives pricing at most 600 ms, and one retry only if there is time left.",
+      "Retries use full jitter: attempt 1 after 0 to 100 ms, attempt 2 after 0 to 200 ms. 10,000 clients that failed together now retry spread over a window, not in one spike.",
+      "The API tracks a retry budget of 10% of requests to pricing. During the slowdown, the budget runs out quickly, so extra retries stop and the API serves a cached price instead (graceful degradation).",
+      "The pricing service, no longer flooded, recovers within a minute. Without these limits, 3 retries from both the app and the API would have multiplied the load by 9 and prolonged the outage."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Retrying aggressively", "gain": "Hides more transient failures.", "cost": "Adds load when the system is weakest." },
+    { "choice": "Long backoff", "gain": "Gives the dependency room to recover.", "cost": "Users wait longer, so a deadline must cap it." },
+    { "choice": "Retries at every layer", "gain": "Local resilience.", "cost": "Multiplicative amplification." },
+    { "choice": "Hedging", "gain": "Lower tail latency.", "cost": "Extra load and only safe for idempotent operations." }
+  ],
+  "failures": [
+    { "scenario": "Retry storm", "impact": "Clients retry in lockstep and keep a recovering service down.", "mitigation": "Exponential backoff, full jitter, budgets and circuit breakers." },
+    { "scenario": "Retrying non-idempotent writes", "impact": "Duplicate charges or orders.", "mitigation": "Idempotency keys, or no retry." },
+    { "scenario": "Timeouts longer than the caller's", "impact": "The callee keeps working for a caller that has already given up.", "mitigation": "Propagate deadlines and cancel abandoned work." },
+    { "scenario": "No timeout at all", "impact": "A hung dependency exhausts threads and connections upstream.", "mitigation": "Set timeouts on every network call, with defaults in shared client libraries." }
+  ],
+  "realWorld": [
+    { "tech": "AWS SDKs and gRPC", "usage": "Built-in exponential backoff with jitter, and in gRPC deadlines propagated across calls." },
+    { "tech": "Envoy and Istio retry budgets", "usage": "Limit the fraction of requests that can be retries." },
+    { "tech": "Google's hedged requests", "usage": "Described in 'The Tail at Scale' for cutting tail latency." }
+  ],
+  "interview": {
+    "expect": [
+      "How would you handle transient failures when calling another service?",
+      "Why is jitter needed?",
+      "What is retry amplification?"
+    ],
+    "listenFor": [
+      "You list what to retry and what not to.",
+      "You combine backoff, jitter, deadlines and a cap on attempts.",
+      "You mention budgets or circuit breakers to avoid making an outage worse."
+    ]
+  },
+  "quiz": [
+    { "q": "Three layers each retry a failing call 3 times. In the worst case, how many calls reach the bottom service for one user request?", "choices": ["3", "9", "27", "81"], "answer": 2, "why": "The attempts multiply across layers: 3 × 3 × 3 = 27." },
+    { "q": "Which response should normally NOT be retried?", "choices": ["503 Service Unavailable", "400 Bad Request", "A connection reset", "A timeout on an idempotent read"], "answer": 1, "why": "A malformed request will fail the same way every time, so repeating it only wastes capacity." },
+    { "q": "What does jitter prevent?", "choices": ["Slow responses", "Many clients retrying at the same instant", "Duplicate messages", "TLS errors"], "answer": 1, "why": "Random variation spreads retries over time instead of letting them arrive in synchronised bursts." },
+    { "q": "Why pass an end-to-end deadline to downstream calls?", "choices": ["To increase timeouts", "So services stop working on requests whose caller has already given up", "To encrypt traffic", "To cache results"], "answer": 1, "why": "A shrinking deadline lets each hop bound its waiting and drop abandoned work, saving capacity." }
+  ],
+  "related": { "concepts": ["retries", "backoff", "jitter", "timeouts"] },
+  "references": [
+    { "title": "Amazon Builders' Library: Timeouts, retries and backoff with jitter", "url": "https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/", "note": "the practical reference", "checked": "2026-11-29" },
+    { "title": "Brooker, Exponential backoff and jitter (AWS Architecture Blog)", "url": "https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/", "note": "measurements of jitter strategies", "checked": "2026-11-29" },
+    { "title": "gRPC: Deadlines", "url": "https://grpc.io/docs/guides/deadlines/", "note": "deadline propagation", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

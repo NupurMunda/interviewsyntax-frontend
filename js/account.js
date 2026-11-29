@@ -217,10 +217,36 @@ function accountMenu(user) {
 }
 
 // ---- sync wiring ---------------------------------------------------------------------------------------------------
+const watchers = new Set();
+// Pages that show a summary of progress (the Foundations list) are told when anything changes. Returns a function that stops listening.
+export function watchProgress(callback) { watchers.add(callback); return () => watchers.delete(callback); }
+// The signed-in status of a lesson ('done', 'revisit' or 'none'), or null when there is no account state to show (signed out, still loading).
+export function lessonStatus(slug) { return auth.state === 'in' && sync.isReady() ? sync.get(keys.lesson(slug)).value : null; }
+
+// Lessons marked complete on this device before signing in are carried into the account once, so nothing is lost. It only fills lessons the
+// account has no status for, and only after the server's state has loaded, so it can never overwrite what the account already says.
+const LOCAL_LESSONS = 'interviewsyntax:lessons:v1';
+function importLocalLessons() {
+  if (auth.state !== 'in' || !sync.isLoaded()) return;
+  const store = storage();
+  if (!store) return;
+  const flag = 'isx-lessons-imported:' + auth.user.ref;
+  try {
+    if (store.getItem(flag)) return;
+    const local = JSON.parse(store.getItem(LOCAL_LESSONS) ?? '{}') ?? {};
+    for (const [slug, entry] of Object.entries(local)) {
+      if (entry?.done && /^[a-z0-9-]{1,81}$/.test(slug) && sync.get(keys.lesson(slug)).value === 'none') sync.set(keys.lesson(slug), 'done');
+    }
+    store.setItem(flag, '1');
+  } catch {
+    // storage blocked or the saved data is unreadable: nothing to carry over
+  }
+}
+
 const sync = createSync({
   storage: storage(),
   channel,
-  onChange: (key) => refreshSelectors(key),
+  onChange: (key) => { refreshSelectors(key); for (const watcher of watchers) watcher(key); if (key === null) importLocalLessons(); },
   onNotice: (notice) => {
     if (notice.kind === 'offline') toast('You are offline or the service is busy. Your changes are saved here and will be sent when it is back.');
     else if (notice.kind === 'conflict') toast(`Changed on another device, so we kept the newer version: ${describe(notice.key, notice.value)}.`);
@@ -234,7 +260,7 @@ const sync = createSync({
 
 function describe(key, value) {
   const names = [...(selectors.get(key) ?? [])];
-  const title = names[0]?.title ?? 'a question';
+  const title = names[0]?.title ?? (key.startsWith('l:') ? 'a lesson' : 'a question');
   if (key.startsWith('c:')) return `${title} is now ${value ? 'tracked' : 'not tracked'}`;
   return `${title} is now ${STATUS_LABEL[value]?.toLowerCase() ?? 'not started'}`;
 }
@@ -296,6 +322,7 @@ function paint(record) {
   const signedIn = auth.state === 'in';
   const loading = signedIn && !sync.isReady();
   node.setAttribute('aria-busy', String(loading));
+  node.dataset.auth = auth.state;
   const state = signedIn && !loading ? sync.get(key) : { value: kind === 'company' ? false : 'none', pending: false };
   for (const button of node.querySelectorAll('button')) {
     if (kind === 'company') button.setAttribute('aria-pressed', String(state.value === true));
@@ -356,6 +383,10 @@ function register(anchor, key, title, kind, place) {
 // Pages call these as they draw rows. Nothing is added to the page unless sign-in is on; then place(node) puts the control in.
 export function attachProgress(anchor, { type, id, title }, place) {
   if (type) register(anchor, keys.progress(type, id), title, 'progress', place);
+}
+// A lesson of the Foundations course: the same Not Started / Done / Revisit control as a question.
+export function attachLesson(anchor, { slug, title }, place) {
+  register(anchor, keys.lesson(slug), title, 'progress', place);
 }
 export function attachCompany(anchor, { slug, name }, place) {
   register(anchor, keys.company(slug), name, 'company', place);

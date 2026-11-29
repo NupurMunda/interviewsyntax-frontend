@@ -1,0 +1,95 @@
+{
+  "slug": "eviction-and-ttl",
+  "title": "Eviction policies and TTL",
+  "module": "caching-and-cdns",
+  "level": "core",
+  "minutes": 12,
+  "written": "2026-11-29",
+  "summary": "What a cache throws away when it is full, how long entries live, and how to size a cache by its hit ratio.",
+  "prerequisites": ["caching"],
+  "objectives": [
+    "Describe LRU, LFU, FIFO and random eviction, and when each works well.",
+    "Explain TTL and how it bounds staleness.",
+    "Relate cache size, hit ratio and effective latency.",
+    "Spot patterns that defeat a cache, such as scans and unbounded keys."
+  ],
+  "problem": [
+    { "type": "p", "text": "A cache is smaller than the data behind it, or it would just be the database. When it is full and a new entry arrives, something must be evicted. A good policy keeps what will be asked for again. A bad one throws it away and fetches it again a moment later." },
+    { "type": "p", "text": "Separately, entries can become wrong. A **time to live (TTL)** puts a ceiling on how stale any entry can be, even if no one remembers to invalidate it." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 190, "alt": "A full cache evicts the least recently used entry to make room for a new one, and entries also expire when their time to live ends.", "caption": "Two ways out: pushed out by space pressure, or expired by time.",
+      "nodes": [
+        { "id": "n", "label": "New entry", "x": 10, "y": 70, "w": 110 },
+        { "id": "c", "label": "Cache (full)", "sub": "A  B  C  D", "x": 200, "y": 60, "w": 160, "h": 64, "kind": "accent" },
+        { "id": "e", "label": "Evicted", "sub": "least recently used", "x": 460, "y": 20, "w": 160, "kind": "bad" },
+        { "id": "t", "label": "Expired", "sub": "TTL ended", "x": 460, "y": 120, "w": 160, "kind": "bad" }
+      ],
+      "edges": [ { "from": "n", "to": "c" }, { "from": "c", "to": "e", "label": "space" }, { "from": "c", "to": "t", "label": "time" } ] },
+    { "type": "h", "text": "Eviction policies" },
+    { "type": "list", "items": [
+      "**LRU (least recently used):** evict what has not been touched for the longest. Matches the common pattern that recent items are likely to be used again. The usual default.",
+      "**LFU (least frequently used):** evict what has been used least often. Protects genuinely popular items from a burst of one-off reads, but is slow to forget items that were once popular.",
+      "**FIFO:** evict the oldest inserted. Simple, ignores usage.",
+      "**Random:** evict a random entry. Cheap, and surprisingly competitive.",
+      "Real systems often **approximate** LRU by sampling a few entries and evicting the oldest of them, to avoid the cost of tracking exact order."
+    ] },
+    { "type": "p", "text": "Watch the simulation's *capacity* setting. With a small cache the hit ratio collapses, and entries are evicted just before they are needed again." },
+    { "type": "scene", "ref": "cache" },
+    { "type": "h", "text": "TTL" },
+    { "type": "p", "text": "A TTL is a deadline attached to each entry. Choose it from how stale the data may be, not from convenience: product descriptions might tolerate an hour, a stock level seconds. Add **jitter** (random variation) so that entries loaded together do not all expire together and send a wave of misses to the database." },
+    { "type": "h", "text": "Sizing by hit ratio" },
+    { "type": "p", "text": "Effective latency is `hit × cache time + miss × (cache time + database time)`. With a 1 ms cache, a 20 ms database and a 95% hit ratio, the average is about `1 + 0.05 × 20 = 2 ms`. At 80% it is `1 + 0.2 × 20 = 5 ms`. The database load, which often matters more, is 5% versus 20% of requests, a four-fold difference." }
+  ],
+  "example": [
+    { "type": "p", "text": "**A catalogue of 10 million products** where traffic follows a skewed pattern: 1% of products draw 80% of views." },
+    { "type": "steps", "items": [
+      "Caching the hot 1% (100,000 products at about 5 KB each) needs roughly 500 MB, and captures most of the traffic: the hit ratio approaches 80% with a tiny cache.",
+      "Growing the cache to hold 10% (5 GB) lifts the hit ratio further, to perhaps 95%, with diminishing returns. Beyond that you are caching the long tail for little gain.",
+      "LRU keeps the popular items warm. A nightly job that scans the whole catalogue would flush them out, so the job should bypass the cache.",
+      "TTL of 10 minutes with 10% jitter keeps prices fresh enough and avoids synchronised expiry."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "LRU", "gain": "Good default for recency-driven access.", "cost": "A one-time scan can evict the whole working set." },
+    { "choice": "LFU", "gain": "Resists scans and keeps long-term favourites.", "cost": "Needs counters and adapts slowly to changing popularity." },
+    { "choice": "Short TTL", "gain": "Bounded staleness.", "cost": "Lower hit ratio and more load on the origin." },
+    { "choice": "Larger cache", "gain": "Higher hit ratio.", "cost": "More memory cost, and diminishing returns past the working set." }
+  ],
+  "failures": [
+    { "scenario": "Cache scan pollution", "impact": "A batch job or crawler reads every item once, evicting hot entries and tanking the hit ratio.", "mitigation": "Bypass the cache for scans, or use a scan-resistant policy." },
+    { "scenario": "Synchronised expiry", "impact": "Many entries cached together expire together, producing a spike of misses.", "mitigation": "Add random jitter to TTLs." },
+    { "scenario": "Unbounded key space", "impact": "Keys that include timestamps or user IDs in unlimited variety fill the cache with entries used once.", "mitigation": "Normalise keys, and cache only items with real reuse." },
+    { "scenario": "Cache too small for the working set", "impact": "Thrashing: entries are evicted before reuse, so hit ratio is near zero and the cache only adds latency.", "mitigation": "Measure working set and hit ratio, and size accordingly." }
+  ],
+  "realWorld": [
+    { "tech": "Redis maxmemory policies", "usage": "Offers allkeys-lru, allkeys-lfu, volatile-ttl and random policies, with approximated LRU and LFU." },
+    { "tech": "Memcached", "usage": "Uses an LRU per slab class to evict items when memory is full." },
+    { "tech": "Operating system page cache", "usage": "Keeps recently used disk pages in memory and evicts by an LRU-like policy." }
+  ],
+  "interview": {
+    "expect": [
+      "What eviction policy would you use and why?",
+      "How do you choose a TTL?",
+      "How big should the cache be?"
+    ],
+    "listenFor": [
+      "You tie policy to the access pattern.",
+      "You derive TTL from staleness tolerance and add jitter.",
+      "You size from working set and hit ratio instead of guessing."
+    ]
+  },
+  "quiz": [
+    { "q": "A nightly job reads every record once. What is the risk to an LRU cache?", "choices": ["It increases TTL","It slows the database","It evicts the hot entries and ruins the hit ratio","Nothing"], "answer": 2, "why": "Each record read once becomes the most recently used, pushing genuinely popular entries out." },
+    { "q": "Cache time is 1 ms, database time is 20 ms and the hit ratio is 90%. About what is the average latency?", "choices": ["3 ms","1 ms","10 ms","20 ms"], "answer": 0, "why": "1 + 0.1 × 20 = 3 ms. Each miss pays the cache lookup and the database call." },
+    { "q": "Why add jitter to TTLs?", "choices": ["To raise the hit ratio of LFU","To save memory","To disable eviction","So entries loaded together do not expire together and cause a burst of misses"], "answer": 3, "why": "Synchronised expiry sends a wave of simultaneous misses to the origin. Random variation spreads them out." },
+    { "q": "Which policy best protects long-term popular items from a burst of one-off reads?", "choices": ["FIFO","LFU","Random","None"], "answer": 1, "why": "LFU counts how often an entry is used, so one-off reads do not displace frequently used items." }
+  ],
+  "related": { "concepts": ["LRU", "LFU", "TTL"] },
+  "references": [
+    { "title": "Redis: Key eviction", "url": "https://redis.io/docs/latest/develop/reference/eviction/", "note": "policies and approximated LRU", "checked": "2026-11-29" },
+    { "title": "Megiddo and Modha: ARC, a self-tuning, low overhead replacement cache", "url": "https://www.usenix.org/conference/fast-03/arc-self-tuning-low-overhead-replacement-cache", "note": "balancing recency and frequency", "checked": "2026-11-29" },
+    { "title": "Memcached documentation: Overview", "url": "https://docs.memcached.org/", "note": "memory management and eviction", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

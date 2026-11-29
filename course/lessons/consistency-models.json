@@ -1,0 +1,105 @@
+{
+  "slug": "consistency-models",
+  "title": "Consistency models",
+  "module": "consistency",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-29",
+  "summary": "From linearizable to eventual: the guarantees a reader can rely on, and what each costs.",
+  "prerequisites": ["cap-and-pacelc", "time-and-clocks"],
+  "objectives": [
+    "Define linearizability, sequential, causal and eventual consistency in plain terms.",
+    "Describe session guarantees: read-your-writes, monotonic reads and monotonic writes.",
+    "Say which anomalies each model allows.",
+    "Choose a model per feature and explain how to provide it."
+  ],
+  "problem": [
+    { "type": "p", "text": "With several copies of data, a read can return an older value than a write that has already finished elsewhere. A **consistency model** is a contract that says which values a read may return. Stronger models are easier to program against and slower or less available. Weaker models are fast and available, and push complexity onto the application." },
+    { "type": "p", "text": "The aim is not to find the strongest model, but the **weakest one that still protects what your product must never get wrong**, because every step up costs latency and availability." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 210, "alt": "A spectrum from strongest to weakest: linearizable, sequential, causal, session guarantees, eventual. Cost in latency and coordination falls as guarantees weaken.", "caption": "Stronger guarantees need more coordination. Weaker ones are faster and more available.",
+      "nodes": [
+        { "id": "l", "label": "Linearizable", "x": 10, "y": 70, "w": 115, "kind": "ok" },
+        { "id": "s", "label": "Sequential", "x": 140, "y": 70, "w": 105 },
+        { "id": "c", "label": "Causal", "x": 260, "y": 70, "w": 90 },
+        { "id": "se", "label": "Session", "sub": "RYW, monotonic", "x": 365, "y": 70, "w": 115 },
+        { "id": "e", "label": "Eventual", "x": 500, "y": 70, "w": 120, "kind": "accent" }
+      ],
+      "edges": [ { "from": "l", "to": "s" }, { "from": "s", "to": "c" }, { "from": "c", "to": "se" }, { "from": "se", "to": "e" } ] },
+    { "type": "h", "text": "The models, strongest first" },
+    { "type": "list", "items": [
+      "**Linearizability (strong consistency):** the system behaves as if there were one copy, and every operation takes effect at a single instant between its start and end. After a write completes, **every** later read sees it. Needed for locks, leader election, unique usernames and balances. Costs coordination on every operation.",
+      "**Sequential consistency:** all clients see operations in **some** single order that respects each client's own order, but not necessarily real-time order. Weaker than linearizable, and rarely offered as such.",
+      "**Causal consistency:** if one event could have influenced another (a reply to a comment), everyone sees them in that order. Unrelated events can appear in different orders. It can be provided without blocking across partitions.",
+      "**Eventual consistency:** if no new writes occur, all replicas **eventually** converge. Meanwhile, reads can return old values and different replicas can disagree. Fast, available, and the cheapest to provide."
+    ] },
+    { "type": "h", "text": "Session guarantees" },
+    { "type": "p", "text": "Pragmatic guarantees for one client over an eventually consistent store, usually enough for user-facing apps:" },
+    { "type": "list", "items": [
+      "**Read your writes:** after you write, your own reads see it.",
+      "**Monotonic reads:** once you have seen a value, you never see an older one.",
+      "**Monotonic writes:** your writes are applied in the order you made them.",
+      "**Writes follow reads:** a write you make after reading is ordered after what you read."
+    ] },
+    { "type": "p", "text": "They are often implemented by routing a session to one replica, or tracking a version token (log position) that the client sends so a replica can wait until it has caught up." },
+    { "type": "h", "text": "Choosing" },
+    { "type": "list", "items": [
+      "Start from the **invariants** you must protect: uniqueness, non-negative balance, only one winner. These need linearizable operations on the data involved.",
+      "For feeds, counters and recommendations, eventual consistency with session guarantees is normally fine.",
+      "Apply strong consistency **narrowly** (for a few operations or keys), and keep the rest relaxed, since strong consistency across regions adds at least a cross-region round trip."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**A social app on a database with replicas in three regions.**" },
+    { "type": "steps", "items": [
+      "**Username registration:** must be unique. Use a linearizable operation (a conditional insert on the primary, or a consensus-backed store). Two people cannot both get `alice`.",
+      "**Posting a comment:** the poster must see it immediately (read your writes). After posting, the client remembers the write's version and reads from any replica that has reached it, or from the primary for a few seconds.",
+      "**Reading comments in a thread:** causal consistency avoids showing a reply before the comment it answers.",
+      "**Follower counts:** eventual. Different users may see slightly different numbers for a few seconds, and nobody is harmed.",
+      "Using strongest consistency for all four would make the app slower and less available for no user benefit."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Linearizable", "gain": "Simplest correctness, with no stale reads.", "cost": "Higher latency, lower availability under partitions." },
+    { "choice": "Causal", "gain": "Sensible ordering with good availability.", "cost": "Needs dependency tracking and is less common in off-the-shelf databases." },
+    { "choice": "Eventual", "gain": "Fast, scalable and always available.", "cost": "Stale reads and conflicts that the application must handle." },
+    { "choice": "Session guarantees", "gain": "Intuitive behaviour per user at low cost.", "cost": "Session routing or tokens, and no guarantee across different users." }
+  ],
+  "failures": [
+    { "scenario": "Stale read after write", "impact": "A user saves a setting and sees the old value, concluding that it did not work.", "mitigation": "Read your writes, through the primary or version tokens." },
+    { "scenario": "Going back in time", "impact": "A refresh shows older data than the previous view, from a lagging replica.", "mitigation": "Monotonic reads by pinning a session to a replica." },
+    { "scenario": "Broken uniqueness", "impact": "Two replicas accept the same username or booking.", "mitigation": "Use a linearizable check-and-set on one owner, or consensus." },
+    { "scenario": "Out-of-order replies", "impact": "A reply shows before the post it answers.", "mitigation": "Causal ordering, or write dependent items together." }
+  ],
+  "realWorld": [
+    { "tech": "DynamoDB strongly consistent reads", "usage": "A per-request choice between eventually consistent and strongly consistent reads." },
+    { "tech": "MongoDB read and write concerns and causal sessions", "usage": "Configurable guarantees, including causal consistency for sessions." },
+    { "tech": "Jepsen's consistency map", "usage": "A reference diagram of the models and their relationships." }
+  ],
+  "interview": {
+    "expect": [
+      "What consistency do you need for this feature?",
+      "How would you guarantee a user sees their own writes?",
+      "What does eventual consistency mean in practice?"
+    ],
+    "listenFor": [
+      "You assign a model per feature, based on the invariant.",
+      "You can give session-guarantee techniques.",
+      "You describe the user-visible anomaly, not only the term."
+    ]
+  },
+  "quiz": [
+    { "q": "After a write completes, every later read must see it. Which model is that?", "choices": ["Eventual","Linearizable","Causal","Monotonic reads"], "answer": 1, "why": "Linearizability makes each operation appear to take effect at one instant, so a completed write is visible to all later reads." },
+    { "q": "A user refreshes and sees an older value than before. Which guarantee is violated?", "choices": ["Read your writes","Durability","Monotonic reads","Isolation"], "answer": 2, "why": "Monotonic reads says you never see older data after seeing newer data." },
+    { "q": "Which feature most needs linearizability?", "choices": ["Claiming a unique username","A like counter","A recommendation list","A page-view counter"], "answer": 0, "why": "Uniqueness is an invariant that two concurrent, unsynchronised replicas could break." },
+    { "q": "What does eventual consistency guarantee?", "choices": ["Reads always see the latest write","No conflicts","Writes are ordered","Replicas converge if writes stop"], "answer": 3, "why": "Only convergence after updates cease. In the meantime replicas may disagree." }
+  ],
+  "related": { "concepts": ["linearizability", "eventual consistency", "causal consistency"] },
+  "references": [
+    { "title": "Jepsen: Consistency models", "url": "https://jepsen.io/consistency", "note": "definitions and relationships", "checked": "2026-11-29" },
+    { "title": "Vogels, Eventually consistent", "url": "https://www.allthingsdistributed.com/2008/12/eventually_consistent.html", "note": "the practical case, from Amazon's CTO", "checked": "2026-11-29" },
+    { "title": "Terry et al., Session guarantees for weakly consistent replicated data", "url": "https://www.cs.cornell.edu/courses/cs734/2000FA/cached%20papers/SessionGuaranteesPDIS_1.html", "note": "the original session guarantees", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

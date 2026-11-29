@@ -1,0 +1,100 @@
+{
+  "slug": "quorums",
+  "title": "Quorums and tunable consistency",
+  "module": "consistency",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-29",
+  "summary": "Using R, W and N so that reads and writes overlap, how it trades speed against freshness, and where it still falls short.",
+  "prerequisites": ["replication", "consistency-models"],
+  "objectives": [
+    "Define N, W and R and the overlap rule W + R > N.",
+    "Work out how many failures a configuration tolerates for reads and writes.",
+    "Explain sloppy quorums, hinted handoff, read repair and anti-entropy.",
+    "State the limits: a quorum does not by itself give linearizability."
+  ],
+  "problem": [
+    { "type": "p", "text": "In leaderless replication, any replica can take a write, and a write must be sent to several copies. How many must confirm before you report success? And on a read, how many do you ask? Too few and a read may miss the latest write. Too many and one slow or dead replica stalls everything." },
+    { "type": "p", "text": "A **quorum** rule gives a precise answer, and a dial between speed and freshness." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 220, "alt": "Five replicas, with N equal to 5. A write is acknowledged by three of them (W equals 3). A read asks three replicas (R equals 3). Any set of three writers and any set of three readers must share at least one replica, which holds the latest value.", "caption": "With N = 5, W = 3, R = 3: every read set overlaps every write set.",
+      "nodes": [
+        { "id": "r1", "label": "R1", "sub": "new", "x": 10, "y": 80, "w": 70, "kind": "ok" },
+        { "id": "r2", "label": "R2", "sub": "new", "x": 100, "y": 80, "w": 70, "kind": "ok" },
+        { "id": "r3", "label": "R3", "sub": "new", "x": 190, "y": 80, "w": 70, "kind": "ok" },
+        { "id": "r4", "label": "R4", "sub": "old", "x": 280, "y": 80, "w": 70 },
+        { "id": "r5", "label": "R5", "sub": "old", "x": 370, "y": 80, "w": 70 },
+        { "id": "c", "label": "Reader", "sub": "asks R3, R4, R5", "x": 480, "y": 70, "w": 140, "h": 54, "kind": "accent" }
+      ],
+      "edges": [ { "from": "r3", "to": "c", "label": "has new" } ] },
+    { "type": "h", "text": "The rule" },
+    { "type": "p", "text": "**N** is the number of replicas of each item, **W** is the number that must acknowledge a write, and **R** is the number consulted on a read. If **W + R > N**, every read set and every write set share at least one replica, so a read contacts at least one replica that has the latest acknowledged write. The reader takes the newest version (by version number or timestamp) from the replies." },
+    { "type": "h", "text": "Choosing the numbers" },
+    { "type": "list", "items": [
+      "**N = 3, W = 2, R = 2:** the common default. Tolerates one replica being down for both reads and writes.",
+      "**W = N, R = 1:** fast reads, but a write fails if any replica is down.",
+      "**W = 1, R = N:** fast writes, but reads need every replica, and an acknowledged write may be on only one machine for a while, so it is easy to lose.",
+      "**W + R ≤ N:** no overlap guarantee. Reads are faster but can be stale. This is the 'eventual' end of the dial."
+    ] },
+    { "type": "p", "text": "Failures tolerated: writes survive `N − W` unavailable replicas, reads survive `N − R`." },
+    { "type": "h", "text": "Keeping replicas converging" },
+    { "type": "list", "items": [
+      "**Read repair:** when a read finds a stale replica among the ones it asked, it writes the newest value back to it.",
+      "**Hinted handoff and sloppy quorums:** if a home replica is down, another node accepts the write with a hint and passes it back when the home node returns. This improves write availability, but the overlap guarantee no longer holds until the hint is delivered.",
+      "**Anti-entropy:** background comparison of replicas (often with Merkle trees, which compare hashes of ranges to find differences cheaply) fixes data that was never read."
+    ] },
+    { "type": "callout", "tone": "warn", "text": "Quorums are not linearizability. Concurrent writes, sloppy quorums, clock-based conflict resolution and a write that fails partway (acknowledged by some replicas but not enough) can all produce anomalies even when W + R > N." }
+  ],
+  "example": [
+    { "type": "p", "text": "**A Dynamo-style store with N = 3**, comparing two settings for one key." },
+    { "type": "steps", "items": [
+      "**W = 2, R = 2:** a write goes to all three replicas but returns after two confirm. A read asks two. Any two replicas include at least one that confirmed the write, so the read returns the new value. One replica can be down and everything still works.",
+      "**W = 1, R = 1:** a write returns after one replica has it. A read may ask a different replica and return the old value. Latency is lowest, but stale reads are common, and if that one replica dies before copying, the write is lost.",
+      "A **hot read-heavy product catalogue** may use W = 3, R = 1: writes are rare and slower, reads are fast.",
+      "A **logging pipeline** may use W = 1, R = 1: loss of a few events is acceptable and the write path must never block."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Higher W", "gain": "Writes are durable on more replicas.", "cost": "Slower writes, and fewer tolerated failures for writes." },
+    { "choice": "Higher R", "gain": "Fresher reads.", "cost": "Slower reads, and fewer tolerated failures for reads." },
+    { "choice": "Sloppy quorums", "gain": "Writes stay available during failures.", "cost": "Weaker guarantees until hints are delivered." },
+    { "choice": "Read repair and anti-entropy", "gain": "Replicas converge without manual work.", "cost": "Extra background load and traffic." }
+  ],
+  "failures": [
+    { "scenario": "Stale read despite W + R > N", "impact": "A concurrent or partially failed write means the freshest value is not yet on a quorum.", "mitigation": "Understand the limits, use consensus for operations that need linearizability." },
+    { "scenario": "Too many replicas down", "impact": "Fewer than W or R replicas respond, so the operation fails.", "mitigation": "Choose N and the quorum with the expected failure count in mind, and spread replicas across zones." },
+    { "scenario": "Timestamp conflict resolution", "impact": "Clock skew picks the wrong winner for concurrent writes.", "mitigation": "Use version vectors or CRDTs instead of wall-clock last-write-wins." },
+    { "scenario": "Hints never delivered", "impact": "A node that held hints dies, so the write exists on fewer replicas than the client was told.", "mitigation": "Limit hint reliance, and run anti-entropy to repair." }
+  ],
+  "realWorld": [
+    { "tech": "Apache Cassandra", "usage": "Per-query consistency levels such as ONE, QUORUM and ALL, built on N, R and W." },
+    { "tech": "Amazon DynamoDB (the original Dynamo)", "usage": "Used sloppy quorums, hinted handoff, vector clocks and Merkle trees." },
+    { "tech": "Riak", "usage": "Tunable N, R and W per bucket or request, with read repair." }
+  ],
+  "interview": {
+    "expect": [
+      "Explain quorum reads and writes.",
+      "What are R and W if you want fast reads, or fast writes?",
+      "Does a quorum guarantee you read the latest value?"
+    ],
+    "listenFor": [
+      "You state W + R > N and why overlap matters.",
+      "You can compute fault tolerance for a given setting.",
+      "You know the caveats and do not oversell quorums."
+    ]
+  },
+  "quiz": [
+    { "q": "N = 5 and W = 3. What is the smallest R that guarantees the overlap rule?", "choices": ["1","3","2","5"], "answer": 2, "why": "W + R > N means 3 + R > 5, so R must be at least 3. R = 2 gives 5, which is not greater than 5." },
+    { "q": "With N = 3, W = 2, R = 2, how many replicas can be down while reads and writes still succeed?", "choices": ["1","0","2","3"], "answer": 0, "why": "Writes survive N − W = 1 failure, and reads survive N − R = 1 failure." },
+    { "q": "What does read repair do?", "choices": ["Deletes old data","Increases N","Restarts a node","Writes the newest value back to stale replicas found during a read"], "answer": 3, "why": "When a read sees that some replicas hold older versions, it updates them, so replicas converge over time." },
+    { "q": "Which settings are the least likely to read the latest write?", "choices": ["W = 3, R = 3 with N = 3","W = 1, R = 1 with N = 3","W = 2, R = 2 with N = 3","W = 3, R = 1 with N = 3"], "answer": 1, "why": "W + R = 2 is not greater than N = 3, so a read may hit a replica that never received the write." }
+  ],
+  "related": { "concepts": ["quorum", "read repair", "hinted handoff"] },
+  "references": [
+    { "title": "DeCandia et al., Dynamo (SOSP 2007)", "url": "https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf", "note": "quorums, hinted handoff and Merkle trees", "checked": "2026-11-29" },
+    { "title": "Apache Cassandra documentation: Dynamo", "url": "https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html", "note": "consistency levels and repair", "checked": "2026-11-29" },
+    { "title": "Bailis et al., Probabilistically bounded staleness for practical partial quorums", "url": "https://www.vldb.org/pvldb/vol5/p776_peterbailis_vldb2012.pdf", "note": "how stale partial quorums really are", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

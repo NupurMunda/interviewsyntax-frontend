@@ -1,0 +1,102 @@
+{
+  "slug": "indexing",
+  "title": "Indexing: B-trees and LSM trees",
+  "module": "databases",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-29",
+  "summary": "How databases find rows without scanning everything, and the two storage designs behind most engines.",
+  "prerequisites": ["sql-vs-nosql"],
+  "objectives": [
+    "Explain what an index is and why it speeds reads and slows writes.",
+    "Describe B-tree indexes: structure, range queries and in-place updates.",
+    "Describe LSM trees: memtable, SSTables, compaction and Bloom filters.",
+    "Design composite indexes and recognise when an index will not be used."
+  ],
+  "problem": [
+    { "type": "p", "text": "Without an index, finding a row means reading every row: a **full scan**, whose cost grows with the table. An index is an extra structure that maps column values to row locations, so a lookup reads a handful of pages instead of millions." },
+    { "type": "p", "text": "The price is that every write must update the indexes too, and indexes take space. Indexing is therefore a trade-off between read speed and write cost." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 230, "alt": "A B-tree has a root page pointing to internal pages which point to leaf pages in sorted order. An LSM tree writes to an in-memory table that is flushed to sorted files on disk and merged by compaction.", "caption": "B-tree: update in place. LSM: append, then merge in the background.",
+      "nodes": [
+        { "id": "root", "label": "Root", "x": 60, "y": 10, "w": 90, "h": 40 },
+        { "id": "i1", "label": "Page", "x": 10, "y": 80, "w": 70, "h": 40 },
+        { "id": "i2", "label": "Page", "x": 130, "y": 80, "w": 70, "h": 40 },
+        { "id": "l1", "label": "Leaf", "sub": "sorted rows", "x": 0, "y": 150, "w": 90, "h": 50 },
+        { "id": "l2", "label": "Leaf", "sub": "sorted rows", "x": 120, "y": 150, "w": 90, "h": 50 },
+        { "id": "mem", "label": "Memtable", "sub": "in memory", "x": 330, "y": 10, "w": 130, "h": 50, "kind": "accent" },
+        { "id": "s1", "label": "SSTable", "sub": "sorted file", "x": 330, "y": 90, "w": 130, "h": 50 },
+        { "id": "s2", "label": "Merged", "sub": "after compaction", "x": 330, "y": 160, "w": 130, "h": 50, "kind": "ok" }
+      ],
+      "edges": [ { "from": "root", "to": "i1" }, { "from": "root", "to": "i2" }, { "from": "i1", "to": "l1" }, { "from": "i2", "to": "l2" }, { "from": "mem", "to": "s1", "label": "flush" }, { "from": "s1", "to": "s2", "label": "compact" } ] },
+    { "type": "h", "text": "B-trees" },
+    { "type": "p", "text": "Data is kept in sorted order in fixed-size pages arranged as a shallow tree with a high branching factor, so even a billion rows need only 3 to 4 levels. A lookup walks root to leaf (3 to 4 page reads, and the top levels are normally cached in memory). Leaves are linked in order, so **range scans** and sorted reads are efficient. Updates change pages in place, with a write-ahead log for crash safety. Used by PostgreSQL, MySQL (InnoDB), and most traditional engines. Reads are fast and predictable, while heavy random writes cost page rewrites." },
+    { "type": "h", "text": "LSM trees" },
+    { "type": "steps", "items": [
+      "A write goes to a **write-ahead log** (for safety) and an in-memory sorted **memtable**. This is fast, since it is sequential and in memory.",
+      "When the memtable is full it is flushed as an immutable sorted file, an **SSTable**.",
+      "A read checks the memtable, then SSTables from newest to oldest. **Bloom filters** skip files that cannot contain the key.",
+      "In the background, **compaction** merges files, dropping overwritten and deleted entries, so reads stay bounded."
+    ] },
+    { "type": "p", "text": "LSM trees turn random writes into sequential ones, giving very high write throughput. Costs: reads may touch several files, and compaction uses IO (**write amplification**) and can cause latency spikes. Used by Cassandra, RocksDB, LevelDB and HBase." },
+    { "type": "h", "text": "Using indexes well" },
+    { "type": "list", "items": [
+      "**Composite indexes** (`(user_id, created_at)`) serve queries that filter on the leftmost columns, in order. An index on `(a, b)` helps `WHERE a = ?` and `WHERE a = ? AND b > ?` but not `WHERE b = ?` alone.",
+      "**Covering indexes** contain every column a query needs, so the table is never touched.",
+      "Indexes may not be used when you wrap the column in a function (`WHERE lower(email) = ?`), when the leading wildcard in `LIKE '%x'` prevents ordering, or when the optimiser expects to read most of the table anyway.",
+      "Check plans with `EXPLAIN` rather than guessing."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**An orders table** with 200 million rows, queried for 'the 20 most recent orders of a user'." },
+    { "type": "steps", "items": [
+      "No index: the database scans 200 million rows. Seconds to minutes.",
+      "Index on `user_id` only: finds the user's orders (say 5,000), then sorts them by date. Better, but sorts thousands of rows.",
+      "Index on `(user_id, created_at DESC)`: the engine jumps to the user and reads the first 20 entries already in order. Around 4 page reads and 20 rows, in well under a millisecond.",
+      "Cost: each new order writes to the table and to each of its indexes. With five indexes, an insert does about six writes, so drop indexes no query uses."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "More indexes", "gain": "Faster reads for more query shapes.", "cost": "Slower writes, more storage and more maintenance." },
+    { "choice": "B-tree engines", "gain": "Fast, predictable reads and efficient range scans.", "cost": "Random writes rewrite pages, which limits write throughput." },
+    { "choice": "LSM engines", "gain": "Very high write throughput and good compression.", "cost": "Read amplification and compaction overhead." },
+    { "choice": "Covering indexes", "gain": "Queries answered from the index alone.", "cost": "Larger indexes that must be updated on more writes." }
+  ],
+  "failures": [
+    { "scenario": "Missing index", "impact": "A query that was fine with 10,000 rows scans millions after growth and times out.", "mitigation": "Inspect query plans, monitor slow queries, and index the hot paths." },
+    { "scenario": "Index not used", "impact": "A function on the column or a type mismatch makes the optimiser ignore it.", "mitigation": "Write sargable predicates, and check with EXPLAIN." },
+    { "scenario": "Over-indexing", "impact": "Writes slow down and storage balloons from unused indexes.", "mitigation": "Review index usage statistics and drop unused ones." },
+    { "scenario": "Compaction stalls", "impact": "In an LSM store, falling behind on compaction makes reads slow and can block writes.", "mitigation": "Provision IO headroom, tune compaction, and watch pending compaction metrics." }
+  ],
+  "realWorld": [
+    { "tech": "PostgreSQL and MySQL InnoDB", "usage": "B-tree indexes by default, plus others such as hash, GIN and GiST in PostgreSQL." },
+    { "tech": "RocksDB, Cassandra and LevelDB", "usage": "LSM-based engines, often used as the storage layer under other databases." },
+    { "tech": "Query planners and EXPLAIN", "usage": "Show whether an index is used and how many rows are read." }
+  ],
+  "interview": {
+    "expect": [
+      "How does a database index work?",
+      "B-tree versus LSM tree: which do you choose and why?",
+      "How would you speed up this slow query?"
+    ],
+    "listenFor": [
+      "You explain trees with high fan-out and sorted leaves, so range queries work.",
+      "You connect LSM to write-heavy workloads and name compaction as its cost.",
+      "You design a composite index in the order that matches the query."
+    ]
+  },
+  "quiz": [
+    { "q": "A query filters by `user_id` and sorts by `created_at`. Which index fits best?", "choices": ["(created_at, user_id)","(created_at)","(user_id, created_at)","No index needed"], "answer": 2, "why": "The index finds the user's entries and reads them already ordered by date, avoiding a sort." },
+    { "q": "Why are LSM trees good at writes?", "choices": ["Writes go to memory and sequential logs, then are merged in the background","They store less data","They have no indexes","They avoid disks"], "answer": 0, "why": "Turning random writes into sequential ones allows very high throughput, with compaction doing the tidying later." },
+    { "q": "What is the main cost of adding an index?", "choices": ["It disables transactions","Reads become slower","Queries cannot use it","Every write must also update the index, and it uses space"], "answer": 3, "why": "Indexes speed reads but add write work and storage, so each should earn its place." },
+    { "q": "Why might `WHERE lower(email) = 'a@b.com'` ignore an index on `email`?", "choices": ["Emails are long","The index stores the raw values, not lower-cased ones, so the function prevents its use","Indexes only work on numbers","Lowercase is slow"], "answer": 1, "why": "Applying a function to the column means the stored order no longer matches the predicate. An expression index or a stored normalised column fixes it." }
+  ],
+  "related": { "concepts": ["B-tree", "LSM tree", "composite index"] },
+  "references": [
+    { "title": "Use The Index, Luke", "url": "https://use-the-index-luke.com/", "note": "a practical guide to SQL indexing", "checked": "2026-11-29" },
+    { "title": "O'Neil et al., The Log-Structured Merge-Tree (LSM-Tree)", "url": "https://www.cs.umb.edu/~poneil/lsmtree.pdf", "note": "the original paper", "checked": "2026-11-29" },
+    { "title": "PostgreSQL documentation: Indexes", "url": "https://www.postgresql.org/docs/current/indexes.html", "note": "index types and multicolumn indexes", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

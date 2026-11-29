@@ -1,0 +1,104 @@
+{
+  "slug": "outbox-and-cdc",
+  "title": "The outbox pattern and change data capture",
+  "module": "messaging",
+  "level": "advanced",
+  "minutes": 15,
+  "written": "2026-11-29",
+  "summary": "Updating a database and publishing an event without losing one or duplicating the other, and turning database changes into a stream.",
+  "prerequisites": ["delivery-semantics", "pub-sub"],
+  "objectives": [
+    "Explain the dual-write problem when a service updates its database and publishes an event.",
+    "Describe the transactional outbox pattern and how a relay publishes from it.",
+    "Describe change data capture from the database log, and its uses.",
+    "Handle ordering, duplicates and schema changes in the resulting stream."
+  ],
+  "problem": [
+    { "type": "p", "text": "A service saves an order to its database and then publishes `OrderPlaced` to a message broker. These are **two systems** with no shared transaction. If the service crashes after the commit but before the publish, the event is lost. If it publishes first and the commit then fails, an event describes something that never happened." },
+    { "type": "p", "text": "This is the **dual-write problem**. Retrying does not solve it, since a crash can happen between any two steps. We need one atomic step, and everything else derived from it." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 230, "alt": "A service writes the business row and an outbox row in one database transaction. A relay process reads new outbox rows and publishes them to the broker, then marks them sent.", "caption": "One atomic write to the database. A separate relay turns outbox rows into published events.",
+      "nodes": [
+        { "id": "s", "label": "Service", "x": 10, "y": 85, "w": 110 },
+        { "id": "d", "label": "Database", "sub": "orders + outbox, one transaction", "x": 190, "y": 70, "w": 210, "h": 64, "kind": "accent" },
+        { "id": "r", "label": "Relay", "sub": "poll or log tail", "x": 470, "y": 20, "w": 130 },
+        { "id": "b", "label": "Broker", "x": 470, "y": 150, "w": 130 }
+      ],
+      "edges": [ { "from": "s", "to": "d", "label": "1 atomic" }, { "from": "d", "to": "r", "label": "2" }, { "from": "r", "to": "b", "label": "3 publish" } ] },
+    { "type": "h", "text": "Transactional outbox" },
+    { "type": "steps", "items": [
+      "In **one local transaction**, the service writes the business change (the order) and an **outbox row** (the event to publish) to the same database.",
+      "Because it is one transaction, both happen or neither does.",
+      "A separate **relay** reads unsent outbox rows, publishes them to the broker, and marks them as sent (or deletes them).",
+      "If the relay crashes after publishing but before marking, it publishes again on restart. So delivery is **at-least-once**, and consumers must be idempotent. Include an event id for deduplication."
+    ] },
+    { "type": "p", "text": "The relay can **poll** the outbox table, which is simple but adds latency and load, or tail the database log (below), which is faster and does not need a polling query." },
+    { "type": "h", "text": "Change data capture (CDC)" },
+    { "type": "p", "text": "Databases already write every change to an ordered **log** (the write-ahead log or binlog) for crash recovery and replication. A CDC tool reads that log and turns each insert, update and delete into an event on a stream, **without** changing application code and without polling queries. Uses:" },
+    { "type": "list", "items": [
+      "**Outbox relay:** capture inserts into the outbox table and publish them, with ordering preserved.",
+      "**Keeping derived stores in sync:** a search index, cache or data warehouse updated from the source of truth.",
+      "**Migration and replication** between databases, and auditing."
+    ] },
+    { "type": "h", "text": "Practical points" },
+    { "type": "list", "items": [
+      "**Ordering:** a database log is ordered. Preserve it by partitioning the stream by the entity key, so one entity's events stay in order.",
+      "**Initial snapshot:** a new consumer needs the existing data first, then the changes. Tools do a snapshot followed by streaming.",
+      "**Schema changes** in the source table leak into the stream. Use stable event contracts (an outbox with explicit payloads) instead of exposing raw table changes to other teams.",
+      "**Delivery** is again at-least-once, so consumers must be idempotent."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**An order service** that must update inventory elsewhere and refresh a search index." },
+    { "type": "steps", "items": [
+      "The order service writes the `orders` row and an `outbox` row `{id, type: OrderPlaced, key: orderId, payload}` in one transaction.",
+      "A CDC connector (such as Debezium) tails the database log, sees the new outbox row and publishes it to the `orders` topic, keyed by `orderId`.",
+      "Inventory and search consumers each handle the event. They record the event id and skip duplicates.",
+      "The service crashes right after commit. Nothing is lost: the outbox row is in the log and gets published when the connector reads it.",
+      "A schema change to the internal `orders` table does not affect consumers, because they depend on the outbox payload, which the order team versions deliberately."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Outbox pattern", "gain": "Reliable, atomic state change plus event, with no 2PC.", "cost": "Extra table and a relay, with at-least-once duplicates." },
+    { "choice": "Polling relay", "gain": "Simple to build.", "cost": "Latency and database load." },
+    { "choice": "Log-based CDC", "gain": "Low latency, ordered, and no polling queries.", "cost": "Operating a connector and managing log retention and permissions." },
+    { "choice": "Publishing raw table changes", "gain": "No application changes.", "cost": "Couples consumers to your internal schema." }
+  ],
+  "failures": [
+    { "scenario": "Dual write without an outbox", "impact": "Events are lost or phantom events are published after a crash.", "mitigation": "Use an outbox or CDC so there is one atomic write." },
+    { "scenario": "Duplicate events", "impact": "The relay republishes after a crash, so consumers process twice.", "mitigation": "Event ids and idempotent consumers." },
+    { "scenario": "Relay lag", "impact": "Events arrive late because the relay is behind or stopped.", "mitigation": "Monitor lag between the newest outbox row and the last published one, and alert." },
+    { "scenario": "Log retention gap", "impact": "The database drops log segments before the connector read them, so changes are lost.", "mitigation": "Monitor connector offsets and retain logs long enough, or re-snapshot." }
+  ],
+  "realWorld": [
+    { "tech": "Debezium", "usage": "Open-source CDC connectors for MySQL, PostgreSQL and others, publishing to Kafka." },
+    { "tech": "AWS DMS and DynamoDB Streams", "usage": "Managed change capture feeding downstream consumers." },
+    { "tech": "Microservices outbox implementations", "usage": "Used widely to publish domain events reliably." }
+  ],
+  "interview": {
+    "expect": [
+      "How do you update the database and publish an event reliably?",
+      "What is change data capture?",
+      "How do you keep a search index in sync with the database?"
+    ],
+    "listenFor": [
+      "You name the dual-write problem explicitly.",
+      "You describe the outbox with a relay and say delivery is at-least-once.",
+      "You protect consumers from schema changes."
+    ]
+  },
+  "quiz": [
+    { "q": "What problem does the outbox pattern solve?", "choices": ["Slow queries","Cache misses","Updating the database and publishing an event atomically without a distributed transaction","TLS setup"], "answer": 2, "why": "Writing the event into the same database transaction as the change makes both succeed or fail together." },
+    { "q": "The relay publishes an event and crashes before marking it sent. What happens next?", "choices": ["It is published again, so consumers must be idempotent","The event is lost","The database rolls back","The broker deletes it"], "answer": 0, "why": "The row still looks unsent, so it is republished. Delivery is at-least-once." },
+    { "q": "Where does log-based CDC read changes from?", "choices": ["Application logs","DNS","The load balancer","The database's own write-ahead log or binlog"], "answer": 3, "why": "The database log is an ordered record of every change, so it can be tailed without querying the tables." },
+    { "q": "Why keep events keyed by entity id in the stream?", "choices": ["To compress them","So all events for one entity go to one partition and stay in order","To hide data","To avoid duplicates"], "answer": 1, "why": "Ordering is guaranteed within a partition, so keying by entity preserves per-entity order." }
+  ],
+  "related": { "concepts": ["outbox pattern", "CDC", "dual write"] },
+  "references": [
+    { "title": "microservices.io: Transactional outbox", "url": "https://microservices.io/patterns/data/transactional-outbox.html", "note": "the pattern and its forces", "checked": "2026-11-29" },
+    { "title": "Debezium documentation: Architecture", "url": "https://debezium.io/documentation/reference/stable/architecture.html", "note": "log-based change data capture", "checked": "2026-11-29" },
+    { "title": "Kleppmann et al., Online event processing (CACM 2019)", "url": "https://dl.acm.org/doi/10.1145/3312527", "note": "logs and derived data", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

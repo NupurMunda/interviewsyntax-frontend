@@ -17,15 +17,16 @@ function fakeServer() {
       if (!server.signedIn) return Response.json({ error: { code: 'unauthenticated' } }, { status: 401 });
       const method = init.method ?? 'GET';
       if (method === 'GET') {
-        const kind = url.endsWith('progress') ? 'p' : 'c';
+        if (url.endsWith('lessons') && server.noLessons) return new Response('{}', { status: server.noLessons });
+        const kind = url.endsWith('progress') ? 'p' : url.endsWith('lessons') ? 'l' : 'c';
         const items = [...rows].filter(([k]) => k[0] === kind).map(([k, r]) => {
           const [, a, b] = k.split(':');
-          return kind === 'p' ? { type: a, id: Number(b), status: r.value, rev: r.rev } : { slug: a, tracked: r.value, rev: r.rev };
+          return kind === 'p' ? { type: a, id: Number(b), status: r.value, rev: r.rev } : kind === 'l' ? { slug: a, status: r.value, rev: r.rev } : { slug: a, tracked: r.value, rev: r.rev };
         });
         return Response.json({ data: { items } });
       }
       const body = JSON.parse(init.body);
-      const key = url === '/me/progress' ? keys.progress(body.type, body.id) : keys.company(decodeURIComponent(url.split('/').pop()));
+      const key = url === '/me/progress' ? keys.progress(body.type, body.id) : url.startsWith('/me/lessons/') ? keys.lesson(decodeURIComponent(url.split('/').pop())) : keys.company(decodeURIComponent(url.split('/').pop()));
       const value = 'status' in body ? body.status : body.tracked;
       const row = rows.get(key);
       const shape = (r) => ('status' in body ? { status: r?.value ?? null, rev: r?.rev ?? 0 } : { tracked: r?.value ?? false, rev: r?.rev ?? 0 });
@@ -247,6 +248,60 @@ describe('two devices', () => {
     assert.equal(s.rows.get(C).rev, 2);
     assert.equal(b.sync.get(C).value, false);
     assert.ok(b.notices.some((n) => n.kind === 'conflict'));
+  });
+});
+
+describe('course lessons follow the same rules as questions', () => {
+  const L = keys.lesson('caching');
+  it('are written to /me/lessons/:slug with a status, and read back on another device', async () => {
+    const s = fakeServer();
+    const a = device(s, { name: 'a' });
+    await a.sync.start('ref1');
+    assert.equal(a.sync.get(L).value, 'none');
+    a.sync.set(L, 'done');
+    await until(() => !a.sync.pendingCount());
+    const sent = s.calls.find((c) => c.url === '/me/lessons/caching');
+    assert.deepEqual(JSON.parse(sent.init.body), { status: 'done', baseRev: 0, opId: JSON.parse(sent.init.body).opId });
+    assert.equal(sent.init.method, 'PUT');
+    const b = device(s, { name: 'b' });
+    await b.sync.start('ref1');
+    assert.equal(b.sync.get(L).value, 'done');
+  });
+
+  it('a stale device adopts the newer lesson status and is told once', async () => {
+    const s = fakeServer();
+    const a = device(s, { name: 'a' });
+    const b = device(s, { name: 'b' });
+    await a.sync.start('ref1');
+    await b.sync.start('ref1');
+    a.sync.set(L, 'done');
+    await until(() => !a.sync.pendingCount());
+    b.sync.set(L, 'revisit');
+    await until(() => !b.sync.pendingCount());
+    assert.equal(b.sync.get(L).value, 'done');
+    assert.equal(s.rows.get(L).rev, 1);
+    assert.equal(b.notices.filter((n) => n.kind === 'conflict').length, 1);
+  });
+
+  it('if only the lessons route is unavailable, questions and companies still load and lessons already known are kept', async () => {
+    const s = fakeServer();
+    const a = device(s, { name: 'a' });
+    await a.sync.start('ref1');
+    a.sync.set(L, 'done');
+    a.sync.set(K, 'done');
+    await until(() => !a.sync.pendingCount());
+    s.noLessons = 503;
+    await a.sync.start('ref1');
+    await a.sync.start('ref2'); // another account: nothing carried over
+    assert.equal(a.sync.get(L).value, 'none');
+    const again = device(s, { name: 'a2' });
+    s.noLessons = 0;
+    await again.sync.start('ref1');
+    s.noLessons = 503;
+    await again.sync.start('ref1'); // same account, lessons route down: keeps the lesson state it knew
+    assert.equal(again.sync.isReady(), true);
+    assert.equal(again.sync.get(K).value, 'done');
+    assert.equal(again.sync.get(L).value, 'done');
   });
 });
 

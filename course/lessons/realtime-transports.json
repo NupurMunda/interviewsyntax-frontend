@@ -1,0 +1,96 @@
+{
+  "slug": "realtime-transports",
+  "title": "WebSocket, SSE and long polling",
+  "module": "networking",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-29",
+  "summary": "How a server can push updates to a browser, and how to choose between polling, long polling, Server-Sent Events and WebSockets.",
+  "prerequisites": ["http-versions"],
+  "objectives": [
+    "Explain why plain request and response cannot push data, and the four common workarounds.",
+    "Compare polling, long polling, SSE and WebSockets on direction, overhead, reconnection and infrastructure fit.",
+    "Estimate and plan for many concurrent long-lived connections.",
+    "Design reconnection, heartbeats and fan-out for a real-time feature."
+  ],
+  "problem": [
+    { "type": "p", "text": "HTTP is request and response: the client asks, the server answers. But chat messages, live scores, notifications and collaborative editing need the **server** to tell the client when something happens. Without a push mechanism the client would have to keep asking." },
+    { "type": "p", "text": "The options differ in how fresh the data is, how much load they create, and what they demand from the infrastructure, especially because long-lived connections behave very differently from short requests." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 230, "alt": "Four ways to get updates: polling asks repeatedly, long polling holds a request open until data arrives, server-sent events keep a one-way stream open, and WebSockets keep a two-way connection open.", "caption": "From simple and wasteful to efficient and stateful.",
+      "nodes": [
+        { "id": "p", "label": "Polling", "sub": "ask every N seconds", "x": 10, "y": 10, "w": 190, "h": 50 },
+        { "id": "l", "label": "Long polling", "sub": "request waits for data", "x": 10, "y": 70, "w": 190, "h": 50 },
+        { "id": "s", "label": "SSE", "sub": "server to client stream", "x": 10, "y": 130, "w": 190, "h": 50 },
+        { "id": "w", "label": "WebSocket", "sub": "two-way, one connection", "x": 10, "y": 180, "w": 190, "h": 46 },
+        { "id": "srv", "label": "Server", "x": 420, "y": 90, "w": 140, "h": 54, "kind": "accent" }
+      ],
+      "edges": [ { "from": "p", "to": "srv" }, { "from": "l", "to": "srv" }, { "from": "s", "to": "srv" }, { "from": "w", "to": "srv" } ] },
+    { "type": "list", "items": [
+      "**Short polling:** the client asks every few seconds. Trivial and stateless, but updates arrive late (up to one interval) and most requests find nothing new, so load is mostly wasted.",
+      "**Long polling:** the client asks and the server holds the request open until there is data or a timeout, then the client asks again. Near-real-time with plain HTTP, but each message costs a full request cycle.",
+      "**Server-Sent Events (SSE):** one long-lived HTTP response that the server keeps writing to. One direction only, plain HTTP, automatic reconnection and an event ID so the client can resume.",
+      "**WebSocket:** an HTTP request is upgraded into a persistent two-way connection, with small frames in both directions. Best for chat, games and collaboration, but it is a stateful connection you must manage."
+    ] },
+    { "type": "h", "text": "What long-lived connections change" },
+    { "type": "list", "items": [
+      "**Capacity is about connections:** each open connection uses memory and a file descriptor. A tuned server can hold tens or hundreds of thousands, so 1 million users online means many gateway servers.",
+      "**Load balancing:** connections are long, so load is uneven and deploys must drain connections gracefully. A client may reconnect to a different server each time.",
+      "**Fan-out:** a message for a user must reach whichever gateway holds their connection. This is usually done with a pub/sub layer, such as Redis or a message broker, or a connection registry.",
+      "**Heartbeats and reconnects:** proxies and mobile networks silently drop idle connections. Send periodic pings, detect dead peers, and reconnect with backoff and jitter, resuming from the last seen event."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**Live comments on a video stream** with 200,000 viewers at peak." },
+    { "type": "steps", "items": [
+      "Viewers mostly **receive**; few post. SSE or WebSocket fits better than polling, which at one request per second would be 200,000 requests per second for little data.",
+      "Use SSE for the read path (simple, auto-reconnect) and a normal HTTP POST for posting a comment. WebSockets are justified if you also need low-latency two-way traffic.",
+      "At 50,000 connections per gateway, you need at least 4 gateways, so provision about 6 for headroom and rolling deploys.",
+      "A new comment goes to a pub/sub channel for that stream; every gateway subscribed to it writes the event to its connected viewers.",
+      "To protect the system, batch events (for example up to 10 per second per viewer) and sample comments during spikes instead of sending every one."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Short polling", "gain": "Simplest, stateless, works everywhere and is easy to cache.", "cost": "Delay up to the interval, and wasted requests." },
+    { "choice": "Long polling", "gain": "Near-real-time over ordinary HTTP infrastructure.", "cost": "A request cycle per message, and held connections." },
+    { "choice": "SSE", "gain": "Simple one-way push with built-in reconnect and resume.", "cost": "Server to client only, and text-based." },
+    { "choice": "WebSocket", "gain": "Efficient two-way messaging with low overhead.", "cost": "Stateful, more complex to scale, balance and secure, and sometimes blocked by proxies." }
+  ],
+  "failures": [
+    { "scenario": "Reconnect storm", "impact": "A gateway restarts and hundreds of thousands of clients reconnect at the same moment, overloading the servers.", "mitigation": "Reconnect with exponential backoff and random jitter, and shed load at the edge." },
+    { "scenario": "Silent dead connections", "impact": "A NAT or mobile network drops a connection without telling either side, so messages vanish.", "mitigation": "Heartbeats in both directions and a timeout that triggers reconnect." },
+    { "scenario": "Missed messages across a reconnect", "impact": "Events sent while the client was disconnected are lost.", "mitigation": "Number events, let the client resume from the last ID, or fetch missed items from a store." },
+    { "scenario": "Slow consumer", "impact": "A client that reads slowly makes the server buffer messages in memory until it runs out.", "mitigation": "Bound per-connection buffers and drop or disconnect slow clients." }
+  ],
+  "realWorld": [
+    { "tech": "Slack, Discord and WhatsApp Web", "usage": "Chat clients use persistent two-way connections, with WebSockets being the standard browser choice." },
+    { "tech": "Server-Sent Events", "usage": "Used by many dashboards and by streaming responses from AI APIs, where the server only needs to push." },
+    { "tech": "Socket.IO and similar libraries", "usage": "Provide reconnection, rooms and fallbacks (including long polling) on top of WebSockets." }
+  ],
+  "interview": {
+    "expect": [
+      "How would you push updates to the browser in real time?",
+      "How do you scale WebSocket connections across many servers?",
+      "What happens when a client disconnects and reconnects?"
+    ],
+    "listenFor": [
+      "You choose the simplest transport that meets the direction and latency need.",
+      "You size gateways by connection count and plan fan-out with pub/sub.",
+      "You cover heartbeats, backoff with jitter and resuming after a gap."
+    ]
+  },
+  "quiz": [
+    { "q": "The server only needs to push occasional updates to browsers, and automatic reconnection is wanted. Which is the simplest fit?", "choices": ["WebSocket", "Server-Sent Events", "Polling every 100 ms", "gRPC streaming from the browser"], "answer": 1, "why": "SSE is one-way over plain HTTP with built-in reconnect and resume. WebSocket adds two-way capability you do not need." },
+    { "q": "Why do reconnecting clients need random jitter?", "choices": ["To use less bandwidth", "So thousands of clients do not all reconnect at the same instant after an outage", "To avoid TLS", "To keep messages ordered"], "answer": 1, "why": "Without jitter, clients that were disconnected together retry together and can overload the servers again, which is a reconnect storm." },
+    { "q": "A gateway holds 40,000 connections at best. How many gateways do you need for 500,000 simultaneous users, before any headroom?", "choices": ["5", "12", "13", "50"], "answer": 2, "why": "500,000 / 40,000 = 12.5, so at least 13 gateways, and more for headroom and rolling deploys." },
+    { "q": "What lets a client recover messages it missed while disconnected?", "choices": ["Faster heartbeats", "Event IDs so it can resume from the last one it saw", "A larger TCP window", "Compression"], "answer": 1, "why": "Numbering events lets the client say where it stopped, and the server or store can replay the gap." }
+  ],
+  "related": { "concepts": ["WebSocket", "SSE", "long polling"] },
+  "references": [
+    { "title": "RFC 6455: The WebSocket Protocol", "url": "https://www.rfc-editor.org/rfc/rfc6455", "note": "the protocol", "checked": "2026-11-29" },
+    { "title": "MDN: Using server-sent events", "url": "https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events", "note": "SSE in the browser", "checked": "2026-11-29" },
+    { "title": "RFC 6202: Known issues and best practices for long polling and streaming", "url": "https://www.rfc-editor.org/rfc/rfc6202", "note": "why and how push over HTTP behaves", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

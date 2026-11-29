@@ -1,0 +1,103 @@
+{
+  "slug": "sql-vs-nosql",
+  "title": "SQL and NoSQL",
+  "module": "databases",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-29",
+  "summary": "Relational, key-value, document, wide-column and graph stores: what each is good at and how to choose.",
+  "prerequisites": ["vertical-vs-horizontal", "availability-and-nines"],
+  "objectives": [
+    "Describe the relational model and what its guarantees buy you.",
+    "Describe key-value, document, wide-column and graph stores and their typical uses.",
+    "Choose a store from access patterns, consistency needs and scale, not fashion.",
+    "Explain polyglot persistence and its costs."
+  ],
+  "problem": [
+    { "type": "p", "text": "Data has to live somewhere, and the choice of database shapes everything after it: how you query, how you scale, what guarantees you get and what you give up. 'SQL or NoSQL?' is the wrong question, since 'NoSQL' covers several unrelated designs. The right question is what your **access patterns** and **guarantees** require." },
+    { "type": "callout", "text": "Most products should start with one relational database. Add another kind of store when you can name the specific query or scale that the first one cannot handle." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 230, "alt": "Five families of data stores: relational tables, key-value pairs, documents, wide-column rows and graphs, each with a typical use.", "caption": "Pick by the shape of your data and the way you read it.",
+      "nodes": [
+        { "id": "r", "label": "Relational", "sub": "tables, joins, transactions", "x": 10, "y": 10, "w": 200, "h": 50 },
+        { "id": "k", "label": "Key-value", "sub": "get and put by key", "x": 10, "y": 75, "w": 200, "h": 50 },
+        { "id": "d", "label": "Document", "sub": "nested JSON by id", "x": 230, "y": 10, "w": 200, "h": 50 },
+        { "id": "w", "label": "Wide-column", "sub": "huge writes, by partition", "x": 230, "y": 75, "w": 200, "h": 50 },
+        { "id": "g", "label": "Graph", "sub": "relationships first", "x": 120, "y": 150, "w": 200, "h": 50 }
+      ],
+      "edges": [] },
+    { "type": "h", "text": "Relational (SQL)" },
+    { "type": "p", "text": "Data lives in tables with a defined schema, related by keys, and queried with SQL, including **joins** across tables. You get **ACID transactions**, constraints and flexible ad-hoc queries. It scales up well and scales reads with replicas. Scaling writes beyond one primary requires sharding, which is harder because joins and transactions across shards are costly. Examples: PostgreSQL, MySQL." },
+    { "type": "h", "text": "Key-value" },
+    { "type": "p", "text": "A giant map from key to value. Operations are get, put and delete, so it is extremely fast and scales out simply by partitioning keys. There are no queries beyond the key. Use for sessions, caches, feature flags and counters. Examples: Redis, DynamoDB (also document-like), Memcached." },
+    { "type": "h", "text": "Document" },
+    { "type": "p", "text": "Stores self-contained JSON-like documents, with queries on fields and secondary indexes. The schema is flexible, and data that is read together is stored together, so there are fewer joins. Good for catalogues, content and profiles. Cross-document transactions and relationships are weaker. Examples: MongoDB, Firestore." },
+    { "type": "h", "text": "Wide-column" },
+    { "type": "p", "text": "Data is partitioned by a key and sorted within the partition, designed for enormous write rates and scale-out. You must design tables around your queries, since there are no ad-hoc joins. Good for time series, messaging and activity logs. Examples: Cassandra, HBase, Bigtable." },
+    { "type": "h", "text": "Graph" },
+    { "type": "p", "text": "Stores nodes and relationships, and makes traversals like 'friends of friends' fast. Use when relationships are the main query: recommendations, fraud rings, knowledge graphs. Examples: Neo4j, Amazon Neptune." },
+    { "type": "h", "text": "How to choose" },
+    { "type": "list", "items": [
+      "List the **queries** and their frequency first. Then pick the store that answers them directly.",
+      "Need **transactions, constraints and flexible queries**? Start relational. It is the right default for most products.",
+      "Need **simple lookups at huge scale or write volume**? Key-value or wide-column.",
+      "Data is naturally **nested** and read as a unit? Document.",
+      "Need **relationship traversals**? Graph.",
+      "Using several stores (**polyglot persistence**) is common, but every store is one more system to run, back up, secure and keep consistent."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**An online marketplace** with users, orders, product catalogue, sessions, activity feed and recommendations." },
+    { "type": "steps", "items": [
+      "**Orders and payments:** relational. Strong transactions and constraints matter, and volumes fit one primary with replicas.",
+      "**Product catalogue:** documents. Each product has varied attributes (a shirt has sizes, a laptop has specs), read as a whole by id or by filters, and rarely joined.",
+      "**Sessions and carts:** key-value in Redis for speed, with expiry.",
+      "**Activity feed events:** wide-column, because there are millions of writes per second, queried by user and time range.",
+      "**'People who bought this also bought':** possibly a graph, or just precomputed offline and stored as a list in the catalogue until it proves worth a graph database.",
+      "Five stores is a lot to operate. A small team would start with PostgreSQL and Redis, and add more only when a measured need appears."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Relational", "gain": "Transactions, constraints and flexible queries.", "cost": "Harder to scale writes horizontally." },
+    { "choice": "Key-value and wide-column", "gain": "Predictable speed and easy scale-out.", "cost": "Limited queries, so access patterns must be known up front." },
+    { "choice": "Document", "gain": "Flexible schema and data read together stored together.", "cost": "Duplication, and weaker joins and cross-document transactions." },
+    { "choice": "Multiple specialised stores", "gain": "Each workload gets a suitable engine.", "cost": "More to operate, and data must be kept consistent across them." }
+  ],
+  "failures": [
+    { "scenario": "Choosing NoSQL for hype, then needing joins", "impact": "The app re-implements joins and transactions in code, slowly and with bugs.", "mitigation": "Start from the query list, and default to relational unless scale demands otherwise." },
+    { "scenario": "No schema discipline in flexible stores", "impact": "Documents drift into many inconsistent shapes, and code has to handle all of them.", "mitigation": "Validate on write, version the schema, and migrate deliberately." },
+    { "scenario": "Query patterns change", "impact": "A wide-column table designed for one query cannot answer the next without a rebuild.", "mitigation": "Review access patterns up front, and keep a path for denormalised copies." },
+    { "scenario": "Data in several stores diverges", "impact": "The search index or cache disagrees with the primary database.", "mitigation": "Pick one source of truth and derive the rest through events or change capture." }
+  ],
+  "realWorld": [
+    { "tech": "PostgreSQL and MySQL", "usage": "The workhorses for transactional data in most companies." },
+    { "tech": "DynamoDB and Cassandra", "usage": "Scale-out stores used for very high throughput and predictable latency at large scale." },
+    { "tech": "MongoDB", "usage": "A widely used document store for content and application data." }
+  ],
+  "interview": {
+    "expect": [
+      "Which database would you choose for this system, and why?",
+      "When would you not use a relational database?",
+      "How would you handle data across multiple stores?"
+    ],
+    "listenFor": [
+      "You start from access patterns and guarantees.",
+      "You can name what you give up with each choice.",
+      "You avoid adding stores without a reason."
+    ]
+  },
+  "quiz": [
+    { "q": "Which need most strongly points to a relational database?", "choices": ["Multi-row transactions, constraints and ad-hoc queries", "Only get and put by key at huge scale", "Billions of time-series writes", "Graph traversals of depth 6"], "answer": 0, "why": "Relational databases excel at ACID transactions, integrity constraints and flexible querying with joins." },
+    { "q": "Which store is designed around very high write throughput with queries by partition key and sort order?", "choices": ["Wide-column (such as Cassandra)", "Graph", "Relational with joins", "In-process map"], "answer": 0, "why": "Wide-column stores partition by key and sort within partitions, so they scale writes well when you design tables around known queries." },
+    { "q": "What is a main cost of polyglot persistence?", "choices": ["Slower reads in every case", "More systems to operate and keep consistent", "No transactions anywhere", "It forbids caching"], "answer": 1, "why": "Each additional store brings operations, backup, security and consistency work. Use more stores only for measured needs." },
+    { "q": "What should drive the choice of database first?", "choices": ["Popularity", "The queries and consistency guarantees the product needs", "The newest release", "The team's favourite language"], "answer": 1, "why": "Access patterns and guarantees decide which engine fits. Everything else follows from them." }
+  ],
+  "related": { "concepts": ["SQL", "NoSQL", "polyglot persistence"] },
+  "references": [
+    { "title": "PostgreSQL documentation: Concurrency control", "url": "https://www.postgresql.org/docs/current/mvcc.html", "note": "how a relational engine provides isolation", "checked": "2026-11-29" },
+    { "title": "DeCandia et al., Dynamo: Amazon's highly available key-value store (SOSP 2007)", "url": "https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf", "note": "the design behind many key-value stores", "checked": "2026-11-29" },
+    { "title": "Chang et al., Bigtable: A distributed storage system for structured data", "url": "https://research.google/pubs/bigtable-a-distributed-storage-system-for-structured-data/", "note": "the wide-column model", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

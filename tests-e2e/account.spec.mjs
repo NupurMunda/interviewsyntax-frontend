@@ -157,7 +157,7 @@ test.describe('signed in', () => {
     await expect(doneButton(page, 'How does attention work?')).toHaveAttribute('data-status', 'done');
     await expect(doneButton(page, 'What is KV caching?')).toHaveAttribute('data-status', 'none');
 
-    await page.goto(`${ON}/prep/system-design`);
+    await page.goto(`${ON}/prep/system-design#practice`);
     await revisitButton(page, 'Design a URL shortener').click();
     await expect(revisitButton(page, 'Design a URL shortener')).toHaveText('Done');
     await revisitButton(page, 'Design a URL shortener').click();
@@ -491,4 +491,137 @@ test('the browser never sends our proxy key or a body it should not, and every p
   const calls = (await state(request)).calls;
   expect(calls.every((c) => c.hadKey)).toBe(true);
   expect(calls.filter((c) => c.method === 'PUT').every((c) => c.origin === ON)).toBe(true);
+});
+
+test.describe('Foundations course progress (signed in)', () => {
+  const lessonButton = (page, title) => page.getByRole('group', { name: `Progress for ${title}` }).getByRole('button');
+
+  test('a lesson has the same Not Started / Done / Revisit control as a question, saved to the account and remembered after a reload', async ({ page, context, request }) => {
+    await signIn(context, request);
+    await page.goto(`${ON}/learn/caching`);
+    await expect(lessonButton(page, 'Caching')).toHaveAttribute('data-status', 'none');
+    await expect(lessonButton(page, 'Caching')).toHaveText('Not Started');
+    await lessonButton(page, 'Caching').click();
+    await expect(lessonButton(page, 'Caching')).toHaveText('Done');
+    await expect.poll(async () => (await state(request)).rows['ref-ada|l:caching']?.value).toBe('done');
+    await lessonButton(page, 'Caching').click();
+    await expect(lessonButton(page, 'Caching')).toHaveText('Revisit');
+    await expect.poll(async () => (await state(request)).rows['ref-ada|l:caching']?.value).toBe('revisit');
+    await page.reload();
+    await expect(lessonButton(page, 'Caching')).toHaveText('Revisit');
+    // The device-only button and its note give way to the account control.
+    await expect(page.getByRole('button', { name: 'Mark lesson complete' })).toBeHidden();
+    await expect(page.getByText('Saved on this device')).toBeHidden();
+    await lessonButton(page, 'Caching').click();
+    await expect.poll(async () => (await state(request)).rows['ref-ada|l:caching']?.value).toBe('none');
+    // Questions are separate rows: marking a lesson never touches them.
+    expect(Object.keys((await state(request)).rows).filter((k) => k.includes('|p:'))).toEqual([]);
+  });
+
+  test('the Foundations page only shows progress: a bar, a meter per module, darker finished lessons and modules, and no controls', async ({ page, context, request }) => {
+    await signIn(context, request);
+    await control(request, 'row', { ref: 'ref-ada', key: 'l:caching', value: 'done', rev: 1 });
+    await control(request, 'row', { ref: 'ref-ada', key: 'l:dns', value: 'revisit', rev: 1 });
+    await page.goto(`${ON}/prep/system-design`);
+    await expect(page.getByLabel('Course progress: 1 of 77 lessons done')).toBeVisible();
+    await expect(page.getByText('1 of 77 lessons done · 1 to revisit')).toBeVisible();
+    await expect(page.locator('.lesson-list li.done')).toHaveCount(1);
+    await expect(page.locator('.lesson-list li.done .mark')).toHaveText('✓ Done');
+    await expect(page.locator('.lesson-list li.revisit .mark')).toHaveText('↻ Revisit');
+    await expect(page.getByLabel('Caching and CDNs: 1 of 6 lessons done')).toBeVisible();
+    await expect(page.locator('.module.complete')).toHaveCount(0);
+    // Marking happens on the lesson's own page, not here.
+    await expect(page.getByRole('group', { name: /^Progress for/ })).toHaveCount(0);
+    // A lesson finished on its page shows on the list straight away, and a module with every lesson done is drawn darker.
+    for (const slug of ['how-this-course-works', 'latency-and-throughput', 'back-of-envelope-estimation', 'availability-and-nines']) {
+      await control(request, 'row', { ref: 'ref-ada', key: `l:${slug}`, value: 'done', rev: 1 });
+    }
+    await page.reload();
+    await expect(page.getByLabel('Course progress: 5 of 77 lessons done')).toBeVisible();
+    await expect(page.locator('.module.complete')).toHaveCount(1);
+    await expect(page.locator('.module.complete h3')).toContainText('Orientation and numbers');
+    await page.goto(`${ON}/learn/load-balancing`);
+    await lessonButton(page, 'Load balancing').click();
+    await expect(lessonButton(page, 'Load balancing')).toHaveText('Done');
+    await page.getByRole('link', { name: 'Foundations', exact: true }).click();
+    await expect(page.getByLabel('Course progress: 6 of 77 lessons done')).toBeVisible();
+  });
+
+  test('another device change wins, the same way as for questions', async ({ page, context, request }) => {
+    await signIn(context, request);
+    await page.goto(`${ON}/learn/dns`);
+    await expect(lessonButton(page, 'DNS')).toHaveText('Not Started');
+    await control(request, 'row', { ref: 'ref-ada', key: 'l:dns', value: 'revisit', rev: 1 }); // changed elsewhere after this page loaded
+    await lessonButton(page, 'DNS').click();             // we still think it is at revision 0 and ask for Done
+    await expect(lessonButton(page, 'DNS')).toHaveText('Revisit');
+    await expect(page.getByText(/Changed on another device/)).toBeVisible();
+    expect((await state(request)).rows['ref-ada|l:dns'].rev).toBe(1);
+  });
+
+  test('lessons marked complete on this device before signing in are carried into the account once, without overwriting it', async ({ page, context, request }) => {
+    await page.addInitScript(() => {
+      if (!localStorage.getItem('seeded')) {
+        localStorage.setItem('seeded', '1');
+        localStorage.setItem('interviewsyntax:lessons:v1', JSON.stringify({ caching: { done: '2026-11-29' }, dns: { done: '2026-11-29' } }));
+      }
+    });
+    await signIn(context, request);
+    await control(request, 'row', { ref: 'ref-ada', key: 'l:dns', value: 'revisit', rev: 3 }); // the account already has a say about DNS
+    await page.goto(`${ON}/learn/caching`);
+    await expect(lessonButton(page, 'Caching')).toHaveText('Done');
+    await expect.poll(async () => (await state(request)).rows['ref-ada|l:caching']?.value).toBe('done');
+    const rows = (await state(request)).rows;
+    expect(rows['ref-ada|l:dns']).toMatchObject({ value: 'revisit', rev: 3 });
+    // Once only: marking it Not Started and coming back must not bring it back.
+    await lessonButton(page, 'Caching').click(); // Done -> Revisit
+    await lessonButton(page, 'Caching').click(); // Revisit -> Not Started
+    await expect.poll(async () => (await state(request)).rows['ref-ada|l:caching']?.value).toBe('none');
+    await page.reload();
+    await expect(lessonButton(page, 'Caching')).toHaveText('Not Started');
+  });
+
+  test('the dashboard has a Foundations box and list, like the question kinds', async ({ page, context, request }) => {
+    await signIn(context, request);
+    await control(request, 'row', { ref: 'ref-ada', key: 'l:caching', value: 'done', rev: 1 });
+    await control(request, 'row', { ref: 'ref-ada', key: 'l:dns', value: 'revisit', rev: 1 });
+    await control(request, 'row', { ref: 'ref-ada', key: 'l:rate-limiting', value: 'none', rev: 2 });
+    await page.goto(`${ON}/dashboard`);
+    await expect(page.getByLabel('Foundations course: 1 of 77 lessons done')).toBeVisible();
+    const box = page.getByRole('button', { name: /^Foundations course/ });
+    await expect(box).toContainText('1 to revisit');
+    await box.click();
+    await expect(box).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('heading', { name: 'Foundations lessons you marked' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Caching' })).toHaveAttribute('href', '/learn/caching');
+    await expect(page.getByRole('link', { name: 'DNS' })).toHaveAttribute('href', '/learn/dns');
+    await expect(page.getByRole('link', { name: 'Rate limiting' })).toHaveCount(0); // reset to Not Started
+    await page.getByRole('combobox', { name: /^Show/ }).selectOption('revisit');
+    await expect(page.getByRole('link', { name: 'Caching' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'DNS' })).toBeVisible();
+    expect(await noHorizontalScroll(page)).toBe(true);
+    await page.goto(`${ON}/dashboard#lessons`);
+    await expect(page.getByRole('heading', { name: 'Foundations lessons you marked' })).toBeVisible(); // a deep link opens the list
+  });
+
+  test('if only the course progress is unavailable, the rest of the dashboard and of the pages still works', async ({ page, context, request }) => {
+    await signIn(context, request);
+    await control(request, 'row', { ref: 'ref-ada', key: 'p:ai:101', value: 'done', rev: 1 });
+    await control(request, 'config', { lessonsStatus: 503 });
+    await page.goto(`${ON}/dashboard`);
+    await expect(page.getByLabel('AI questions: 1 of 2 done')).toBeVisible();
+    const box = page.getByRole('button', { name: /^Foundations course/ });
+    await expect(box).toContainText('temporarily unavailable');
+    await box.click();
+    await expect(page.getByText('Your course progress is temporarily unavailable')).toBeVisible();
+    await page.goto(`${ON}/prep/ai`);
+    await expect(doneButton(page, 'How does attention work?')).toHaveAttribute('data-status', 'done');
+  });
+
+  test('signed out, a lesson still works on this device, and the account control asks to sign in', async ({ page }) => {
+    await page.goto(`${ON}/learn/caching`);
+    await page.getByRole('button', { name: 'Mark lesson complete' }).click();
+    await expect(page.getByRole('button', { name: '✓ Lesson complete' })).toBeVisible();
+    await expect(page.getByText('Saved on this device')).toBeVisible();
+    await expect(lessonButton(page, 'Caching')).toHaveText('Not Started');
+  });
 });

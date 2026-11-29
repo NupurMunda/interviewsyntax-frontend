@@ -1,0 +1,104 @@
+{
+  "slug": "authorization",
+  "title": "Authorisation: RBAC, ABAC and access control",
+  "module": "security-and-observability",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-30",
+  "summary": "Deciding what an authenticated caller may do: roles, attributes, relationships, where to enforce it and how to avoid broken access control.",
+  "prerequisites": ["sessions-jwt-oauth", "gateways-and-proxies"],
+  "objectives": [
+    "Compare ACLs, RBAC, ABAC and relationship-based access control.",
+    "Explain where to enforce decisions and why the check belongs close to the data.",
+    "Apply least privilege and multi-tenant isolation.",
+    "Recognise broken access control, such as insecure direct object references."
+  ],
+  "problem": [
+    { "type": "p", "text": "Knowing who someone is does not tell you what they may do. A user may read their own orders but not another's, an editor may change a document that a viewer may only read, an admin may do more still. **Broken access control** is consistently one of the most common and damaging classes of security bug, because every endpoint must get it right, every time." },
+    { "type": "p", "text": "Good designs make the safe path the easy path: one place that decides, and a data layer that cannot return an object without asking it." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 220, "alt": "A request carrying an identity reaches a policy decision point that evaluates roles, attributes and relationships and returns allow or deny. The service enforces the decision before touching the data.", "caption": "Identity in, decision out, enforced next to the data.",
+      "nodes": [
+        { "id": "r", "label": "Request", "sub": "user, action, resource", "x": 10, "y": 80, "w": 150, "h": 54 },
+        { "id": "p", "label": "Policy decision", "sub": "roles, attributes, relations", "x": 230, "y": 80, "w": 200, "h": 54, "kind": "accent" },
+        { "id": "a", "label": "Allow", "x": 500, "y": 20, "w": 110, "kind": "ok" },
+        { "id": "d", "label": "Deny", "x": 500, "y": 140, "w": 110, "kind": "bad" }
+      ],
+      "edges": [ { "from": "r", "to": "p" }, { "from": "p", "to": "a" }, { "from": "p", "to": "d" } ] },
+    { "type": "h", "text": "Models" },
+    { "type": "list", "items": [
+      "**ACL (access control list):** each resource lists who may do what. Simple, and fine-grained, but does not scale to millions of resources and users when managed by hand.",
+      "**RBAC (role-based):** users are assigned **roles** (viewer, editor, admin), and roles hold permissions. Easy to understand and audit. Struggles with rules like 'only the owner' or 'only during office hours', which leads to role explosion.",
+      "**ABAC (attribute-based):** decisions use attributes of the user, resource, action and context (`department = finance AND amount < 10,000 AND business hours`). Very expressive, but harder to reason about and test.",
+      "**ReBAC (relationship-based):** permissions follow relationships in a graph (`user is a member of the team that owns the folder that contains the document`). Natural for sharing in documents and social products. Google's Zanzibar paper describes this at scale."
+    ] },
+    { "type": "h", "text": "Principles" },
+    { "type": "list", "items": [
+      "**Least privilege:** grant the minimum needed, for the minimum time. Services and people alike.",
+      "**Deny by default:** if no rule allows an action, it is refused.",
+      "**Enforce on the server, close to the data:** never rely on hiding buttons in the interface. Check on every request, including internal ones.",
+      "**Centralise policy logic** (a library or policy service such as OPA or an authorisation service), so rules are written once and audited in one place, but **enforce** at every service.",
+      "**Log decisions** for audit and debugging."
+    ] },
+    { "type": "h", "text": "Common mistakes" },
+    { "type": "list", "items": [
+      "**IDOR (insecure direct object reference):** `GET /orders/123` returns the order without checking that it belongs to the caller. An attacker changes the id. Always check ownership or permission for the specific object.",
+      "**Missing function-level checks:** an admin endpoint that is merely unlinked, not protected.",
+      "**Trusting client-supplied roles or user ids** in the request body or token claims that the client can alter.",
+      "**Tenant leakage:** in a multi-tenant system, a query that forgets the tenant filter returns another customer's data. Enforce tenant scoping in one place (a data-access layer or row-level security)."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**A document-sharing product** with owners, editors, viewers and company-wide link sharing." },
+    { "type": "steps", "items": [
+      "Relationships are stored as tuples: `doc:42#owner@alice`, `doc:42#viewer@team:sales`, `team:sales#member@bob`.",
+      "Bob opens document 42. The service asks the authorisation service `check(bob, view, doc:42)`. It follows `bob → member of sales → viewer of doc 42` and answers allow.",
+      "Bob tries to edit. No path grants `editor`, so the answer is deny, and the API returns 403.",
+      "Every endpoint loads the document through a function that requires a user and an action, so there is no code path that fetches by id without a check. Tenant id is applied by the data layer automatically.",
+      "When Alice removes Bob from the team, the tuple is deleted, and his access disappears everywhere at once, because there are no copies of permissions to update."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "RBAC", "gain": "Simple to explain, assign and audit.", "cost": "Coarse, and prone to role explosion." },
+    { "choice": "ABAC", "gain": "Expressive context-aware rules.", "cost": "Complex policies that are harder to verify." },
+    { "choice": "ReBAC", "gain": "Natural for sharing and hierarchies.", "cost": "Needs a graph store and care with latency and consistency." },
+    { "choice": "Central authorisation service", "gain": "Consistent policy and a single audit trail.", "cost": "An extra call on the request path and a critical dependency." }
+  ],
+  "failures": [
+    { "scenario": "Insecure direct object reference", "impact": "Changing an id in the URL exposes other users' data.", "mitigation": "Authorise every object access, and test with a second user's credentials." },
+    { "scenario": "Authorisation service outage", "impact": "Services cannot decide, so they must fail closed (and break) or open (and leak).", "mitigation": "Fail closed, with caching of recent decisions and high availability." },
+    { "scenario": "Stale permissions", "impact": "A revoked user keeps access because tokens or caches carry the old rights.", "mitigation": "Short-lived tokens, event-driven cache invalidation and re-checks for sensitive actions." },
+    { "scenario": "Privilege creep", "impact": "People and services accumulate permissions over time.", "mitigation": "Periodic access reviews and expiring grants." }
+  ],
+  "realWorld": [
+    { "tech": "AWS IAM", "usage": "Policy-based (ABAC-capable) access control with explicit deny and least-privilege guidance." },
+    { "tech": "Google Zanzibar, SpiceDB and OpenFGA", "usage": "Relationship-based authorisation for sharing at large scale." },
+    { "tech": "Open Policy Agent", "usage": "A general policy engine, evaluating rules written in Rego across services." }
+  ],
+  "interview": {
+    "expect": [
+      "How would you implement permissions for this product?",
+      "How do you stop one user reading another's data?",
+      "Where would you enforce access control?"
+    ],
+    "listenFor": [
+      "You choose a model to suit the product and justify it.",
+      "You enforce on the server for every object, default deny.",
+      "You handle revocation and multi-tenancy."
+    ]
+  },
+  "quiz": [
+    { "q": "A user changes `/orders/123` to `/orders/124` and sees someone else's order. What is this flaw?", "choices": ["SQL injection", "Insecure direct object reference (broken access control)", "Cross-site scripting", "Clickjacking"], "answer": 1, "why": "The server did not check that the order belongs to the caller. Every object access needs an authorisation check." },
+    { "q": "Which model best fits 'members of the team that owns the folder can view'?", "choices": ["Relationship-based (ReBAC)", "Plain ACL on every file", "No model", "Password hashing"], "answer": 0, "why": "Permissions follow relationships through teams and folders, which a relationship graph expresses directly." },
+    { "q": "What does 'deny by default' mean?", "choices": ["Block all users", "If no rule explicitly allows an action, it is refused", "Hide the interface", "Disable logging"], "answer": 1, "why": "Starting from no access means mistakes cause missing access, which is noticed and fixed, instead of silent over-exposure." },
+    { "q": "Why enforce access control on the server and not only in the user interface?", "choices": ["Servers are faster", "Clients can be modified or bypassed, so only server checks are trustworthy", "UIs cannot show buttons", "It saves bandwidth"], "answer": 1, "why": "Anyone can call your API directly. Hiding a button protects nothing." }
+  ],
+  "related": { "concepts": ["RBAC", "ABAC", "access control", "IDOR"] },
+  "references": [
+    { "title": "OWASP Top 10: A01 Broken Access Control", "url": "https://owasp.org/Top10/A01_2021-Broken_Access_Control/", "note": "common access control failures", "checked": "2026-11-30" },
+    { "title": "Pang et al., Zanzibar: Google's consistent, global authorization system", "url": "https://research.google/pubs/zanzibar-googles-consistent-global-authorization-system/", "note": "relationship-based authorisation at scale", "checked": "2026-11-30" },
+    { "title": "NIST: Attribute Based Access Control (SP 800-162)", "url": "https://csrc.nist.gov/pubs/sp/800/162/upd2/final", "note": "ABAC definitions and considerations", "checked": "2026-11-30" }
+  ],
+  "video": null
+}

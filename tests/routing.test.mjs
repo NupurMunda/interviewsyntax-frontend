@@ -18,7 +18,7 @@ const toRegex = (from) => new RegExp('^' + escaped(from).replace(/\*/g, '.*') + 
 const covering = (path) => redirects.filter((r) => toRegex(r.from).test(path));
 
 test('no redirect competes with the private routes or the public API', () => {
-  for (const path of ['/auth/google', '/auth/callback', '/auth/reauth', '/auth/logout', '/me', '/me/progress', '/me/companies/acme', '/me/dashboard', '/api/v1/prep/ai', '/api/v1/health']) {
+  for (const path of ['/auth/google', '/auth/callback', '/auth/reauth', '/auth/logout', '/me', '/me/progress', '/me/lessons', '/me/lessons/caching', '/me/companies/acme', '/me/dashboard', '/api/v1/prep/ai', '/api/v1/health']) {
     assert.deepEqual(covering(path).map((r) => r.from), [], `${path} must not match any redirect`);
   }
 });
@@ -36,7 +36,7 @@ test('the functions answer exactly the paths the site relies on', async () => {
   assert.equal(apiConfig.path, '/api/*');
 });
 
-const PAGES = new Set(['index.html', 'company.html', 'prep.html', 'question.html', 'sources.html', 'privacy.html', 'dashboard.html', '404.html', 'css', 'img', 'js']);
+const PAGES = new Set(['index.html', 'company.html', 'prep.html', 'learn.html', 'question.html', 'sources.html', 'privacy.html', 'dashboard.html', '404.html', 'css', 'img', 'js', 'course']);
 // Google Search Console proves ownership with one public file at the root (google<16 hex>.html). It is the only other file meant to be served.
 const OWNERSHIP_FILE = /^google[0-9a-f]{16}\.html$/;
 
@@ -55,7 +55,7 @@ test('the Search Console ownership file contains only the one line Google expect
 });
 
 test('every page the site links to is served', () => {
-  for (const path of ['/privacy', '/dashboard', '/sources', '/c/acme', '/prep/ai', '/q/1']) {
+  for (const path of ['/privacy', '/dashboard', '/sources', '/c/acme', '/prep/ai', '/q/1', '/learn/caching']) {
     assert.ok(covering(path).some((r) => r.status === 200), `${path} has a rewrite`);
   }
 });

@@ -1,0 +1,111 @@
+{
+  "slug": "deep-dives",
+  "title": "Going deep: bottlenecks, scaling and failure",
+  "module": "interview-framework",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-30",
+  "summary": "How to find the part of a design worth examining, and a checklist to probe it for load, data, consistency and failure.",
+  "prerequisites": ["interview-steps", "partial-failure"],
+  "objectives": [
+    "Identify the bottleneck or riskiest component of a high-level design.",
+    "Apply a checklist: load, data growth, hot spots, consistency, failure and cost.",
+    "Present a deep dive as problem, options, choice, cost and mitigation.",
+    "Know when to stop and return to the overall design."
+  ],
+  "problem": [
+    { "type": "p", "text": "After the high-level design, the interviewer wants to see how deep you can go and whether you can reason about the hard parts. 'Add a cache' is not depth. Depth is explaining **why this component is the bottleneck, what the options are, what each costs, and how it behaves when it fails**." },
+    { "type": "p", "text": "You rarely have time to examine everything, so you must choose where to dig." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 210, "alt": "A deep dive loop: pick a component, state the problem it faces, list options, choose with a reason, state the cost, and describe failure behaviour, then return to the overall design.", "caption": "A repeatable loop for each deep dive.",
+      "nodes": [
+        { "id": "a", "label": "Pick", "sub": "riskiest part", "x": 10, "y": 80, "w": 90 },
+        { "id": "b", "label": "Problem", "x": 120, "y": 80, "w": 90 },
+        { "id": "c", "label": "Options", "x": 230, "y": 80, "w": 90 },
+        { "id": "d", "label": "Choose", "sub": "and why", "x": 340, "y": 80, "w": 90, "kind": "accent" },
+        { "id": "e", "label": "Cost", "x": 450, "y": 80, "w": 80 },
+        { "id": "f", "label": "Failure", "x": 550, "y": 80, "w": 80 }
+      ],
+      "edges": [ { "from": "a", "to": "b" }, { "from": "b", "to": "c" }, { "from": "c", "to": "d" }, { "from": "d", "to": "e" }, { "from": "e", "to": "f" } ] },
+    { "type": "h", "text": "Where to dig" },
+    { "type": "list", "items": [
+      "**Where the numbers hurt:** the component handling the highest rate or the largest data from your estimates.",
+      "**Where the product is special:** the one feature that makes this problem different from the generic one (feed ranking, matching drivers, collaborative editing).",
+      "**Where correctness is critical:** money, inventory, uniqueness, ordering.",
+      "**Where the interviewer points.** Follow them."
+    ] },
+    { "type": "h", "text": "A checklist to probe a component" },
+    { "type": "list", "items": [
+      "**Load:** what request rate? Can one instance handle it? What is the next bottleneck after I scale this?",
+      "**Data:** how big will it get? How is it partitioned? What is the key, and could it create a hot spot?",
+      "**Access pattern:** read or write heavy? Can a cache, a precomputed view or a queue help?",
+      "**Consistency:** what staleness is tolerable? What invariants must never break?",
+      "**Failure:** what if it crashes, is slow, or a dependency is down? What do retries do? Is it idempotent?",
+      "**Latency and cost:** where does the time go? What does it cost to run, and is it worth it?",
+      "**Operations:** how do I monitor it, deploy it and change it without downtime?"
+    ] },
+    { "type": "h", "text": "How to present it" },
+    { "type": "steps", "items": [
+      "**State the problem** in one sentence with a number: 'Feed reads are 50,000 per second, and computing a feed at read time needs 200 lookups.'",
+      "**Give two or three options** briefly: compute on read, precompute on write, or a hybrid.",
+      "**Choose one, and say why** in terms of the requirements and numbers.",
+      "**State the cost and the failure mode** of your choice, and the mitigation.",
+      "**Check in:** 'Should I go further here, or move to another area?'"
+    ] },
+    { "type": "p", "text": "Depth also means being willing to say 'I would measure this' or 'it depends on X' when that is the honest answer, and then say how it would change the decision." }
+  ],
+  "example": [
+    { "type": "p", "text": "**A deep dive into the home feed** of a social app with 100 million daily users, after the high-level design is on the board." },
+    { "type": "steps", "items": [
+      "**Problem:** the feed is read 50,000 times a second at peak. Building it on read means querying posts of about 200 followed accounts and merging them. That is too slow for a 200 ms target.",
+      "**Options:** (a) fan-out on read, (b) fan-out on write: when someone posts, push the post id into each follower's precomputed feed list, (c) a hybrid.",
+      "**Choice:** hybrid. Fan-out on write for normal accounts, so reads are a single cache lookup. For celebrities with millions of followers, skip the push, and merge their recent posts at read time.",
+      "**Cost:** write amplification (one post becomes thousands of writes), extra storage for feeds, and slightly stale feeds. Fan-out runs through a queue, so a post is visible within seconds.",
+      "**Failure:** if the fan-out workers lag, feeds go stale. Mitigate with queue monitoring, autoscaling workers, and a fallback that fetches recent posts on read when a feed is empty.",
+      "**Check in:** 'Would you like me to go into ranking, or into the celebrity case?'"
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Going deep on one area", "gain": "Shows real expertise.", "cost": "Less time for others, so choose well." },
+    { "choice": "Giving many options", "gain": "Shows breadth and judgement.", "cost": "Can become a list without a decision. Always choose." },
+    { "choice": "Using numbers in every argument", "gain": "Makes reasoning concrete.", "cost": "Slows you down if overdone." },
+    { "choice": "Naming failure modes unprompted", "gain": "Demonstrates senior thinking.", "cost": "Needs discipline to keep it brief." }
+  ],
+  "failures": [
+    { "scenario": "Buzzword answers", "impact": "Naming Kafka or Redis without saying what problem it solves, or what it costs.", "mitigation": "For every component say the problem, the alternative and the cost." },
+    { "scenario": "Digging in the wrong place", "impact": "Time spent on a non-critical part while the bottleneck is untouched.", "mitigation": "Use your estimates to pick, and check in with the interviewer." },
+    { "scenario": "Ignoring failure", "impact": "The design only works when everything is healthy.", "mitigation": "Ask 'what if this is down or slow?' about every component." },
+    { "scenario": "Never returning to the whole", "impact": "A perfect component inside an incoherent system.", "mitigation": "Summarise how the deep dive fits the overall design." }
+  ],
+  "realWorld": [
+    { "tech": "Design reviews", "usage": "Reviewers probe the riskiest parts of a proposal with these same questions." },
+    { "tech": "Architecture trade-off analysis", "usage": "Techniques such as ATAM structure the evaluation of options against quality attributes." },
+    { "tech": "Production readiness reviews", "usage": "Check load, failure handling, monitoring and rollout before launch." }
+  ],
+  "interview": {
+    "expect": [
+      "Where do you think the bottleneck is?",
+      "Let's go deeper on [a component]. How does it scale?",
+      "What happens if this component fails?"
+    ],
+    "listenFor": [
+      "A numbers-backed reason for choosing where to dig.",
+      "Options, a choice and a stated cost.",
+      "Failure behaviour and mitigation without being asked."
+    ]
+  },
+  "quiz": [
+    { "q": "How should you choose which component to deep dive on?", "choices": ["The one you know best","Always the database","The first one drawn","The one the numbers show is the bottleneck, or the one the interviewer points to"], "answer": 3, "why": "Depth is most valuable where load, risk or product-specific difficulty is highest, and where the interviewer shows interest." },
+    { "q": "What does a good deep dive include after choosing an option?", "choices": ["Nothing more","Its cost and how it fails","A new topic","A joke"], "answer": 1, "why": "Every choice has a cost and a failure mode. Naming them shows you understand the trade-off." },
+    { "q": "Which is a weak deep-dive statement?", "choices": ["Reads are 50k/s, so I would precompute feeds, accepting write amplification","A cache cuts database reads by about 90%, with staleness of 30 seconds","I would just use Kafka","Hot keys need local caches"], "answer": 2, "why": "Naming a tool without the problem, the alternative or the cost is a buzzword, not reasoning." },
+    { "q": "After a deep dive you should:", "choices": ["Check in with the interviewer and relate it back to the overall design","Stop talking","Erase the diagram","Change the requirements"], "answer": 0, "why": "Checking in lets the interviewer steer, and linking back keeps the design coherent." }
+  ],
+  "related": { "concepts": ["deep dive", "bottleneck analysis"] },
+  "references": [
+    { "title": "Google SRE Book: Embracing risk", "url": "https://sre.google/sre-book/embracing-risk/", "note": "reasoning about risk and cost", "checked": "2026-11-30" },
+    { "title": "Amazon Builders' Library", "url": "https://aws.amazon.com/builders-library/", "note": "deep dives into specific reliability problems", "checked": "2026-11-30" },
+    { "title": "SEI: Architecture Tradeoff Analysis Method", "url": "https://www.sei.cmu.edu/library/architecture-tradeoff-analysis-method-collection/", "note": "a structured way to compare options", "checked": "2026-11-30" }
+  ],
+  "video": null
+}

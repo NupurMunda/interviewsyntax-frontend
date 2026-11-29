@@ -1,0 +1,113 @@
+{
+  "slug": "walkthrough-news-feed",
+  "title": "Walkthrough: a news feed",
+  "module": "walkthroughs",
+  "level": "core",
+  "minutes": 22,
+  "written": "2026-11-30",
+  "summary": "Designing a home feed: fan-out on write versus read, the celebrity problem, feed storage, ranking and cache design.",
+  "prerequisites": ["interview-steps", "cache-patterns", "queues-vs-logs", "hot-keys", "sharding-and-partitioning"],
+  "objectives": [
+    "Estimate a feed system and find its dominant cost: reads, writes or fan-out.",
+    "Compare fan-out on write, fan-out on read and a hybrid for high-follower accounts.",
+    "Design feed storage, pagination and caching.",
+    "Describe where ranking fits and how failures degrade the feed."
+  ],
+  "problem": [
+    { "type": "p", "text": "Design the home feed of a social product: users follow accounts, post short items with optional images, and see a reverse-chronological (or ranked) feed of the accounts they follow. Feeds are opened constantly, so reads are the hot path, and a few accounts have millions of followers." },
+    { "type": "p", "text": "The central question is **when to do the work**: at the moment a post is written, or at the moment a feed is read." }
+  ],
+  "mechanics": [
+    { "type": "h", "text": "1. Requirements and estimates" },
+    { "type": "list", "items": [
+      "**Functional:** publish a post, follow and unfollow, load the home feed with pagination, load a user's own posts. Out of scope: search, ads, direct messages.",
+      "**Non-functional:** feed loads in under 200 ms at p99; a new post appears in followers' feeds within a few seconds; highly available, and slightly stale feeds are acceptable.",
+      "**Scale (assumed):** 100 million daily users, each opening the feed 10 times: about 1 billion feed reads a day, or 12,000 per second on average and 40,000 at peak. 10 million posts a day, about 115 per second. Average 200 followers per user, so 2 billion follower deliveries a day.",
+      "Reads outnumber writes about 100 to 1, which already suggests precomputing."
+    ] },
+    { "type": "h", "text": "2. Two basic approaches" },
+    { "type": "list", "items": [
+      "**Fan-out on read (pull):** at read time, fetch the recent posts of each followed account and merge them. Writes are trivial and storage is minimal, but a read touches about 200 accounts, which is too slow and too heavy at 40,000 reads per second.",
+      "**Fan-out on write (push):** at post time, append the post id to a precomputed feed list for each follower. Reads become one lookup of a list. The cost is write amplification: one post becomes 200 writes, or 20 million for an account with 20 million followers."
+    ] },
+    { "type": "diagram", "width": 640, "height": 260, "alt": "A post is saved, then published to a queue. Fan-out workers read followers from the graph store and append the post id to each follower's feed list in a cache. A feed read fetches the list, then hydrates posts from the post store. Celebrity posts are merged at read time.", "caption": "Push for normal accounts through a queue, pull for celebrities, merged on read.",
+      "nodes": [
+        { "id": "p", "label": "Post service", "x": 10, "y": 20, "w": 120 },
+        { "id": "q", "label": "Fan-out queue", "x": 170, "y": 20, "w": 130 },
+        { "id": "w", "label": "Fan-out workers", "x": 340, "y": 20, "w": 140, "kind": "accent" },
+        { "id": "f", "label": "Feed lists", "sub": "per user, cache", "x": 340, "y": 120, "w": 140 },
+        { "id": "r", "label": "Feed service", "x": 10, "y": 120, "w": 130 },
+        { "id": "s", "label": "Post store", "x": 170, "y": 200, "w": 130 },
+        { "id": "g", "label": "Follow graph", "x": 520, "y": 20, "w": 110 }
+      ],
+      "edges": [ { "from": "p", "to": "q" }, { "from": "q", "to": "w" }, { "from": "w", "to": "g" }, { "from": "w", "to": "f", "label": "append" }, { "from": "r", "to": "f", "label": "read" }, { "from": "r", "to": "s", "label": "hydrate" } ] },
+    { "type": "h", "text": "3. The hybrid design" },
+    { "type": "steps", "items": [
+      "**Publish:** the post service stores the post and emits an event to a queue. The post is durable before anything else happens.",
+      "**Fan-out:** workers read the author's followers from the graph store and push the post id (not the content) onto each follower's feed list, a capped list (for example the latest 800 ids) in a cache or key-value store. Work is sharded by follower id.",
+      "**Celebrities:** for authors above a follower threshold (say 100,000) skip the push. Their posts are fetched on read: the feed service pulls recent posts from the few celebrities the viewer follows and merges them with the precomputed list.",
+      "**Read:** fetch the feed list ids, merge celebrity posts, take a page, then **hydrate** ids into full posts from the post store (batched and cached). Return a cursor, not an offset, so pagination is stable when new posts arrive.",
+      "**Inactive users:** do not push to users who have not logged in for 30 days. Rebuild their feed on return by pulling."
+    ] },
+    { "type": "h", "text": "4. Storage" },
+    { "type": "list", "items": [
+      "**Posts:** a key-value or wide-column store keyed by post id, sharded by id. Media lives in object storage behind a CDN.",
+      "**Follow graph:** two tables keyed by follower and by followee, so both directions are cheap.",
+      "**Feed lists:** per-user capped lists, 800 ids at 8 bytes is about 6 KB, so 100 million users take about 600 GB, which fits in a sharded in-memory or SSD-backed store, replicated."
+    ] },
+    { "type": "h", "text": "5. Ranking" },
+    { "type": "p", "text": "If the feed is ranked instead of chronological, the feed service fetches a few hundred candidates (from the feed list and celebrities), scores them with a model using recency, relationship strength and engagement signals, and returns the top page. Ranking adds latency and cost, so it runs on a bounded candidate set, with a chronological fallback if the ranker is slow or down." }
+  ],
+  "example": [
+    { "type": "p", "text": "**Two posts, one normal and one celebrity.**" },
+    { "type": "steps", "items": [
+      "Maya, with 300 followers, posts. The post is saved and queued. Workers fetch her followers in batches of 1,000 and append the post id to 300 feed lists in under a second, skipping 40 who are inactive.",
+      "A celebrity with 20 million followers posts. Pushing would mean 20 million writes. Instead the post is just saved and marked as a pull author.",
+      "Ravi opens his feed. The feed service reads his list (150 ids from normal accounts), asks the post store for the latest items from the 3 celebrities he follows, merges all by time, takes the first 20, hydrates them in one batch call, and returns them with a cursor. Elapsed time: about 60 ms, mostly cache reads.",
+      "The fan-out workers fall behind during a spike. Queue depth alerts fire and workers autoscale. Meanwhile feeds are a few seconds stale, which is acceptable, and the empty-list fallback pulls recent posts so no feed is blank.",
+      "Ravi unfollows an account. Its posts are filtered out at read time, with a lazy cleanup of his list."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Fan-out on write", "gain": "Very fast reads.", "cost": "Write amplification, storage and delay for large accounts." },
+    { "choice": "Fan-out on read", "gain": "Simple writes and always fresh.", "cost": "Slow, expensive reads at scale." },
+    { "choice": "Hybrid", "gain": "Fast reads and bounded write cost.", "cost": "Two code paths and a merge step." },
+    { "choice": "Ranked feed", "gain": "More relevant content.", "cost": "Latency, model operations and less predictable ordering." }
+  ],
+  "failures": [
+    { "scenario": "Fan-out backlog", "impact": "Feeds go stale as the queue grows.", "mitigation": "Autoscaling workers, prioritising active users, and a pull fallback." },
+    { "scenario": "Feed cache loss", "impact": "Reads fall through to expensive pulls and may overload the post store.", "mitigation": "Replicated lists, rebuild rate limits and request coalescing." },
+    { "scenario": "Hot post", "impact": "A viral post is hydrated millions of times, overloading its shard.", "mitigation": "Local caching and replicating hot posts." },
+    { "scenario": "Duplicate or missing items", "impact": "At-least-once fan-out duplicates ids, or a failed worker drops them.", "mitigation": "Idempotent appends keyed by post id, and retries with a dead letter queue." }
+  ],
+  "realWorld": [
+    { "tech": "Twitter home timeline", "usage": "Famous for push fan-out into Redis timelines, with celebrity accounts merged at read time." },
+    { "tech": "Instagram and Facebook feeds", "usage": "Candidate generation followed by machine-learned ranking." },
+    { "tech": "Kafka and Redis", "usage": "Common choices for the fan-out queue and the feed lists." }
+  ],
+  "interview": {
+    "expect": [
+      "Design a news feed.",
+      "Push or pull, and what about accounts with millions of followers?",
+      "How do you paginate, and what if the fan-out is slow?"
+    ],
+    "listenFor": [
+      "Numbers showing a read-heavy system.",
+      "A hybrid design with a celebrity threshold.",
+      "Cursor pagination and graceful degradation."
+    ]
+  },
+  "quiz": [
+    { "q": "Why store post ids rather than full posts in feed lists?", "choices": ["Ids are secret","It is far smaller, and content stays in one place and can be edited or deleted","Posts cannot be stored","It avoids queues"], "answer": 1, "why": "Ids keep lists compact and avoid copying content to every follower." },
+    { "q": "What is the celebrity problem in fan-out on write?", "choices": ["Celebrities post too rarely","Names are long","One post triggers millions of writes","They have no followers"], "answer": 2, "why": "Write amplification scales with follower count, so very large accounts are pulled at read time instead." },
+    { "q": "Why use a cursor instead of an offset for feed pagination?", "choices": ["New posts shift offsets, causing duplicates or skips, while a cursor marks a position","It is shorter","Offsets are illegal","Cursors are encrypted"], "answer": 0, "why": "A cursor refers to a fixed point, so inserts at the top do not disturb later pages." },
+    { "q": "The ranker is slow. A sensible fallback is:", "choices": ["Return an error","Disable the feed","Retry forever","Return the chronological candidates"], "answer": 3, "why": "Degrading to a simpler ordering keeps the feed usable." }
+  ],
+  "related": { "concepts": ["news feed", "fan-out"] },
+  "references": [
+    { "title": "Raffi Krikorian, Timelines at Scale (InfoQ)", "url": "https://www.infoq.com/presentations/Twitter-Timeline-Scalability/", "note": "push and pull timelines at scale", "checked": "2026-11-30" },
+    { "title": "Redis documentation: Lists", "url": "https://redis.io/docs/latest/develop/data-types/lists/", "note": "capped lists used for timelines", "checked": "2026-11-30" },
+    { "title": "Meta Engineering: News Feed ranking overview", "url": "https://engineering.fb.com/", "note": "engineering blog covering ranking systems", "checked": "2026-11-30" }
+  ],
+  "video": null
+}

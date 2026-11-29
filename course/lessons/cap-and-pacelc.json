@@ -1,0 +1,102 @@
+{
+  "slug": "cap-and-pacelc",
+  "title": "CAP and PACELC",
+  "module": "consistency",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-29",
+  "summary": "What the CAP theorem really says about partitions, and the everyday trade-off between consistency and latency that PACELC adds.",
+  "prerequisites": ["replication", "partial-failure"],
+  "objectives": [
+    "State the CAP theorem precisely: during a partition, choose consistency or availability.",
+    "Explain why 'pick two of three' is a misleading summary.",
+    "Use PACELC to describe the trade-off when there is no partition: latency versus consistency.",
+    "Classify real systems and justify a choice for a given product."
+  ],
+  "problem": [
+    { "type": "p", "text": "Replicas must sometimes be cut off from each other, and then a replica that receives a request has two bad options. It can **answer** with what it has, which might be stale, or **refuse**, which keeps data correct but fails the request. Designers need a vocabulary for this choice, and CAP is it." },
+    { "type": "callout", "text": "CAP is a statement about behaviour during failure. It is easy to quote and easy to misuse, so this lesson is careful about what it does and does not say." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 220, "alt": "A network partition separates two replicas. A client writes to one replica. A CP system rejects reads and writes on the minority side. An AP system keeps serving both sides, and the replicas diverge until the partition heals.", "caption": "During a partition, the minority side must refuse (consistent) or answer anyway (available).",
+      "nodes": [
+        { "id": "a", "label": "Replica A", "x": 10, "y": 80, "w": 130 },
+        { "id": "b", "label": "Replica B", "x": 480, "y": 80, "w": 130 },
+        { "id": "p", "label": "Partition", "sub": "link broken", "x": 235, "y": 80, "w": 150, "kind": "bad" },
+        { "id": "cp", "label": "CP: refuse", "x": 480, "y": 10, "w": 130, "kind": "ok" },
+        { "id": "ap", "label": "AP: serve, diverge", "x": 460, "y": 150, "w": 170, "kind": "accent" }
+      ],
+      "edges": [ { "from": "a", "to": "p", "dashed": true }, { "from": "p", "to": "b", "dashed": true }, { "from": "b", "to": "cp" }, { "from": "b", "to": "ap" } ] },
+    { "type": "h", "text": "The three properties" },
+    { "type": "list", "items": [
+      "**Consistency (C):** every read sees the most recent write, as if there were one copy. This is **linearizability**, a strong notion that is not the same as the C in ACID.",
+      "**Availability (A):** every request to a working node receives a non-error response.",
+      "**Partition tolerance (P):** the system keeps operating despite messages between nodes being lost."
+    ] },
+    { "type": "h", "text": "What the theorem really says" },
+    { "type": "p", "text": "Partitions **will** happen on any real network, so P is not optional. The theorem states that **during a partition** you cannot have both C and A. If there is no partition, you can have both. So the honest summary is not 'pick two of three' but **'when the network splits, choose between consistency and availability'**." },
+    { "type": "list", "items": [
+      "**CP systems** refuse or block some requests during a partition to avoid returning stale or conflicting data. Examples: coordination services such as ZooKeeper and etcd, and databases that need a majority.",
+      "**AP systems** keep answering on both sides, accept that replicas diverge, and reconcile later. Examples: Dynamo-style stores like Cassandra (with low quorum settings) and DNS."
+    ] },
+    { "type": "h", "text": "PACELC: the rest of the time" },
+    { "type": "p", "text": "Partitions are rare, but the trade-off continues in normal operation. **PACELC** says: if there is a **P**artition, choose **A** or **C**; **E**lse (normal operation), choose **L**atency or **C**onsistency. Keeping replicas strictly in step costs round trips between them (higher latency), and answering from the nearest replica is fast but may be stale." },
+    { "type": "list", "items": [
+      "**PA/EL:** available under partition, low latency otherwise, with weak consistency. Cassandra and DynamoDB at default settings.",
+      "**PC/EC:** consistent always, and pay latency for it. Spanner and traditional single-primary systems with synchronous replication.",
+      "**PA/EC** and **PC/EL** exist too. Many systems let you tune the choice per query."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**Choosing per feature in one product**, with data centres in Europe and Asia whose link may fail." },
+    { "type": "steps", "items": [
+      "**Bank balance and payments (must be correct):** CP. If the regions cannot talk, the minority side refuses writes. Users may see an error, but money is never double spent.",
+      "**Shopping cart (never lose an add-to-cart):** AP. Accept writes on both sides, and merge carts after healing. A brief inconsistency is much cheaper than lost sales.",
+      "**Product 'likes' count:** AP with low latency (PA/EL). Showing 10,412 instead of 10,415 for a few seconds is fine.",
+      "**Distributed lock / leader election:** CP, because two holders would be worse than a short unavailability.",
+      "The same cluster can offer both, by setting different consistency levels per operation."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Choosing consistency under partition (CP)", "gain": "No stale or conflicting data.", "cost": "Some requests fail or block during a partition." },
+    { "choice": "Choosing availability under partition (AP)", "gain": "Every working node keeps serving.", "cost": "Replicas diverge, so reads can be stale and conflicts need resolution." },
+    { "choice": "Consistency in normal operation (EC)", "gain": "Simple reasoning for developers.", "cost": "Extra latency for coordination, especially across regions." },
+    { "choice": "Low latency in normal operation (EL)", "gain": "Fast reads from the nearest replica.", "cost": "Possibly stale data." }
+  ],
+  "failures": [
+    { "scenario": "Misreading CAP as 'pick two'", "impact": "A team claims to be CA, which only holds on a network that never partitions.", "mitigation": "Treat P as given, and decide explicitly what each feature does during a partition." },
+    { "scenario": "AP system with no conflict plan", "impact": "Divergent replicas silently overwrite each other when the partition heals.", "mitigation": "Use version vectors, CRDTs or application-level merges." },
+    { "scenario": "CP system with no timeouts", "impact": "Requests block forever on the minority side.", "mitigation": "Fail fast with clear errors, and design clients to handle them." },
+    { "scenario": "One setting for everything", "impact": "Strong consistency everywhere makes the app slow, and weak everywhere makes it incorrect.", "mitigation": "Choose consistency per operation and per data type." }
+  ],
+  "realWorld": [
+    { "tech": "ZooKeeper and etcd", "usage": "Choose consistency: they stop serving writes without a majority." },
+    { "tech": "Cassandra and DynamoDB", "usage": "Favour availability and latency by default, with tunable consistency levels per request." },
+    { "tech": "Google Spanner", "usage": "Provides strong consistency across regions at the cost of commit latency, with very high availability from engineering, though still formally a CP design." }
+  ],
+  "interview": {
+    "expect": [
+      "Explain the CAP theorem.",
+      "Is this system CP or AP, and why?",
+      "What trade-off exists when there is no partition?"
+    ],
+    "listenFor": [
+      "You say partitions are unavoidable, so the choice is C versus A during one.",
+      "You choose per feature with a business reason.",
+      "You mention latency versus consistency in normal operation."
+    ]
+  },
+  "quiz": [
+    { "q": "What does CAP actually say?", "choices": ["Choose any two of consistency, availability and partition tolerance","During a network partition, a system cannot be both consistent and available","Consistency is impossible","Availability is always required"], "answer": 1, "why": "Partitions cannot be avoided, so the real choice is what to give up when one happens." },
+    { "q": "A bank transfer system should avoid ever showing wrong balances. Which does it choose during a partition?", "choices": ["Availability","Neither","Consistency","Latency"], "answer": 2, "why": "It should refuse some requests rather than risk inconsistent money records." },
+    { "q": "What question does the 'ELC' part of PACELC ask?", "choices": ["With no partition, do you trade latency for consistency?","Which language to use","How many partitions you have","What the cache size is"], "answer": 0, "why": "Even without failures, keeping replicas strictly in step costs coordination latency, so there is a standing trade-off." },
+    { "q": "Which is typically AP?", "choices": ["A lock service such as etcd","Leader election","A bank ledger","A shopping cart that merges after healing"], "answer": 3, "why": "A cart can accept writes on both sides and merge later, so availability is worth more than immediate consistency." }
+  ],
+  "related": { "concepts": ["CAP theorem", "PACELC"] },
+  "references": [
+    { "title": "Gilbert and Lynch, Brewer's conjecture and the feasibility of consistent, available, partition-tolerant web services", "url": "https://dl.acm.org/doi/10.1145/564585.564601", "note": "the formal proof", "checked": "2026-11-29" },
+    { "title": "Abadi, Consistency tradeoffs in modern distributed database system design (PACELC)", "url": "https://www.cs.umd.edu/~abadi/papers/abadi-pacelc.pdf", "note": "the PACELC formulation", "checked": "2026-11-29" },
+    { "title": "Kleppmann, Please stop calling databases CP or AP", "url": "https://martin.kleppmann.com/2015/05/11/please-stop-calling-databases-cp-or-ap.html", "note": "why the labels are too crude", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

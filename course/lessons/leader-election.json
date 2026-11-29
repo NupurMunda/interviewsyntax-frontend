@@ -1,0 +1,94 @@
+{
+  "slug": "leader-election",
+  "title": "Leader election, leases and fencing",
+  "module": "distributed-systems",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-29",
+  "summary": "Making sure exactly one node does a job at a time, and protecting data from a node that wrongly thinks it is still in charge.",
+  "prerequisites": ["partial-failure", "time-and-clocks"],
+  "objectives": [
+    "Explain why many systems need a single leader or lock holder.",
+    "Describe how leases give time-bounded leadership.",
+    "Explain how a paused leader can cause damage, and how fencing tokens prevent it.",
+    "Choose between using a coordination service and implementing election yourself."
+  ],
+  "problem": [
+    { "type": "p", "text": "Some jobs must be done by only one node at a time: the database primary that accepts writes, the scheduler that fires a nightly job, the worker that owns a shard. Two nodes doing the same job can corrupt data or send duplicate emails." },
+    { "type": "p", "text": "If you pick a leader and it dies, you need another. But you cannot simply ask 'is it dead?', because of partial failure. A node that looks dead might only be slow, and may come back and carry on acting as leader while a new one is already in charge." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 240, "alt": "A coordination service grants a lease with an increasing token. The old leader pauses, its lease expires, a new leader gets a higher token. When the old leader wakes up and writes with its old token, the storage rejects it.", "caption": "The lease expires on time, but a fencing token lets the storage reject the stale leader.",
+      "nodes": [
+        { "id": "co", "label": "Coordination service", "sub": "grants lease + token", "x": 220, "y": 10, "w": 200, "h": 54, "kind": "accent" },
+        { "id": "o", "label": "Old leader", "sub": "token 33, paused", "x": 10, "y": 110, "w": 150, "h": 54, "kind": "bad" },
+        { "id": "n", "label": "New leader", "sub": "token 34", "x": 480, "y": 110, "w": 150, "h": 54, "kind": "ok" },
+        { "id": "st", "label": "Storage", "sub": "accepts only the highest token seen", "x": 200, "y": 180, "w": 240, "h": 54 }
+      ],
+      "edges": [ { "from": "co", "to": "o", "dashed": true }, { "from": "co", "to": "n" }, { "from": "o", "to": "st", "label": "33 rejected", "dashed": true }, { "from": "n", "to": "st", "label": "34 ok" } ] },
+    { "type": "h", "text": "Election basics" },
+    { "type": "list", "items": [
+      "**Bully / ring style algorithms:** simple textbook methods where the node with the highest id wins. Easy to explain, and fragile under partitions.",
+      "**Consensus-based election** (Raft, Paxos, ZooKeeper's Zab): nodes vote and a candidate needs a **majority**. Two leaders cannot both win a majority, so split-brain is prevented as long as a majority is reachable. Used by real systems.",
+      "**Lock service or lease in a database:** nodes compete to write a key in a strongly consistent store (etcd, ZooKeeper, a database row with a unique constraint). The winner is leader."
+    ] },
+    { "type": "h", "text": "Leases" },
+    { "type": "p", "text": "A **lease** is a lock with an expiry. The leader must renew it periodically. If the leader dies or is cut off, the lease runs out and another node can take over without anyone having to detect the failure precisely. The lease length is a trade-off: short means fast failover and more renewal traffic and spurious loss, and long means slow failover." },
+    { "type": "h", "text": "The pause problem and fencing" },
+    { "type": "p", "text": "Suppose a leader checks that it holds the lease, then is paused for 40 seconds by a garbage collection or a VM stall. The lease expires, a new leader is elected and starts writing. The old leader wakes up, still believing the lease is valid (it checked earlier), and writes. Two leaders, corrupted data." },
+    { "type": "p", "text": "A lease alone cannot fix this, because the leader cannot know it was paused. **Fencing tokens** do. Each time leadership is granted, the service issues a larger number. The leader attaches its token to every write, and the **storage** remembers the highest token it has seen and rejects anything lower. The stale leader is refused no matter what it believes." },
+    { "type": "callout", "tone": "warn", "text": "Locks and leases that rely on timing alone are not safe by themselves. A resource must be protected by something it checks, such as a fencing token." }
+  ],
+  "example": [
+    { "type": "p", "text": "**A cron-like scheduler** that runs on 3 nodes, but must fire each job only once." },
+    { "type": "steps", "items": [
+      "Each node tries to create an ephemeral key `/scheduler/leader` in etcd with a 10 second lease. One succeeds and becomes leader, and its key's revision number acts as the token (say 5012).",
+      "The leader renews every 3 seconds. The other two watch the key.",
+      "The leader's machine freezes for 30 seconds. The lease expires, a follower creates the key with revision 5047 and becomes leader.",
+      "The new leader launches jobs, and each job record includes token 5047. The old leader wakes and tries to launch jobs with 5012. The job store rejects them, since it has seen 5047.",
+      "Result: exactly one scheduler's actions take effect at any time, even though the old one briefly believed it was in charge."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Short leases", "gain": "Fast failover.", "cost": "More renewals, and a brief network hiccup can cost leadership." },
+    { "choice": "Long leases", "gain": "Stable leadership and fewer renewals.", "cost": "Long unavailability after a leader failure." },
+    { "choice": "Using etcd or ZooKeeper", "gain": "Proven consensus, and watches and leases are built in.", "cost": "Another system to run, and a dependency whose outage stops elections." },
+    { "choice": "Hand-rolled election with a database row", "gain": "No new component.", "cost": "Easy to get subtly wrong, with fencing often forgotten." }
+  ],
+  "failures": [
+    { "scenario": "Two leaders (split-brain)", "impact": "Both accept writes, and data diverges or is corrupted.", "mitigation": "Elect with a majority, and fence stale leaders with tokens checked by the resource." },
+    { "scenario": "Leader paused beyond its lease", "impact": "It wakes up and acts on stale authority.", "mitigation": "Fencing tokens, and have the leader re-check its lease before each critical action." },
+    { "scenario": "Coordination service outage", "impact": "No new leader can be elected, and renewals fail, so leaders may step down.", "mitigation": "Run the service across zones with a majority, and decide what nodes do when they lose contact." },
+    { "scenario": "Election storm", "impact": "Unstable networks trigger repeated elections, so there is no stable leader.", "mitigation": "Randomised election timeouts and sensible lease lengths." }
+  ],
+  "realWorld": [
+    { "tech": "etcd and Kubernetes leader election", "usage": "Controllers use leases stored in etcd to ensure only one active instance." },
+    { "tech": "Apache ZooKeeper", "usage": "Ephemeral nodes and sequence numbers give locks, leader election and fencing tokens." },
+    { "tech": "Martin Kleppmann's analysis of Redlock", "usage": "A well-known critique showing why a lock without fencing is not safe for correctness." }
+  ],
+  "interview": {
+    "expect": [
+      "How do you make sure only one instance runs this job?",
+      "What if the leader pauses or loses network?",
+      "How would you elect a leader for this database?"
+    ],
+    "listenFor": [
+      "You use a majority-based mechanism or an existing coordination service.",
+      "You describe leases with expiry and the stale-leader problem.",
+      "You mention fencing tokens checked by the protected resource."
+    ]
+  },
+  "quiz": [
+    { "q": "A leader's lease expires while it is paused. It wakes up and writes. What stops the damage?", "choices": ["A fencing token the storage checks, rejecting the stale token","Nothing can","A longer lease","Faster clocks"], "answer": 0, "why": "The storage remembers the highest token and rejects lower ones, so the stale leader's writes are refused whatever it believes." },
+    { "q": "Why can't two candidates both win a majority vote?", "choices": ["Votes are random","Clocks are synchronised","Leaders are chosen by id","Any two majorities of the same group overlap, and a node votes once per term"], "answer": 3, "why": "A majority of N nodes always shares at least one node with any other majority, and that node votes only once, so there cannot be two winners in a term." },
+    { "q": "What is the trade-off in choosing a lease length?", "choices": ["Short leases fail over slowly","Short leases fail over fast but renew often and may lose leadership on hiccups","Leases have no trade-off","Long leases are insecure"], "answer": 1, "why": "Short leases recover quickly but are sensitive to brief delays, and long leases are stable but leave the system leaderless for longer after a failure." },
+    { "q": "Which is the safest place to enforce 'only one writer'?", "choices": ["In the leader's own memory","In the load balancer","In the resource being written, using a fencing token","In DNS"], "answer": 2, "why": "Only the resource can reject stale writers reliably, since the leader cannot know if it was paused." }
+  ],
+  "related": { "concepts": ["leader election", "lease", "fencing token"] },
+  "references": [
+    { "title": "Kleppmann: How to do distributed locking", "url": "https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html", "note": "why fencing tokens matter", "checked": "2026-11-29" },
+    { "title": "Burrows, The Chubby lock service for loosely-coupled distributed systems", "url": "https://research.google/pubs/the-chubby-lock-service-for-loosely-coupled-distributed-systems/", "note": "locks and leases at Google", "checked": "2026-11-29" },
+    { "title": "Kubernetes: Leases", "url": "https://kubernetes.io/docs/concepts/architecture/leases/", "note": "leader election in practice", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

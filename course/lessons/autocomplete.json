@@ -1,0 +1,103 @@
+{
+  "slug": "autocomplete",
+  "title": "Autocomplete and typeahead",
+  "module": "storage-and-search",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-30",
+  "summary": "Suggesting completions within a few milliseconds of each keystroke: tries, precomputed top-k lists, caching and updating popularity.",
+  "prerequisites": ["inverted-index-and-search", "caching"],
+  "objectives": [
+    "State the latency and scale requirements of typeahead.",
+    "Describe a trie and why storing top-k suggestions at each node makes lookups fast.",
+    "Design the data pipeline: logging queries, aggregating, building and serving the structure.",
+    "Use client-side and edge caching, debouncing and ranking signals sensibly."
+  ],
+  "problem": [
+    { "type": "p", "text": "As a user types `pizz`, the box suggests `pizza near me`, `pizza dough recipe`. Suggestions must appear within about 100 ms, **per keystroke**, which means the backend sees many times more requests than there are searches. Each request must find the best few completions of a prefix among millions of candidate queries." },
+    { "type": "p", "text": "The key insight is that the question is asked far more often than the answer changes. That lets us do the hard work ahead of time, and make each lookup nearly free." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 230, "alt": "A trie with branches for the letters of queries. Each node stores the top suggestions for the prefix that leads to it, so a lookup walks down the prefix and returns the stored list.", "caption": "Walk down the prefix, and return the top suggestions already stored at that node.",
+      "nodes": [
+        { "id": "r", "label": "root", "x": 20, "y": 85, "w": 70, "h": 40 },
+        { "id": "p", "label": "p", "x": 120, "y": 85, "w": 50, "h": 40 },
+        { "id": "pi", "label": "pi", "x": 200, "y": 85, "w": 50, "h": 40 },
+        { "id": "piz", "label": "piz", "sub": "top: pizza, pizza hut", "x": 290, "y": 70, "w": 190, "h": 56, "kind": "accent" },
+        { "id": "pa", "label": "pa", "x": 200, "y": 160, "w": 50, "h": 40 },
+        { "id": "res", "label": "Return list", "sub": "no scan needed", "x": 510, "y": 85, "w": 120, "h": 40, "kind": "ok" }
+      ],
+      "edges": [ { "from": "r", "to": "p" }, { "from": "p", "to": "pi" }, { "from": "pi", "to": "piz" }, { "from": "p", "to": "pa" }, { "from": "piz", "to": "res" } ] },
+    { "type": "h", "text": "The data structure: a trie" },
+    { "type": "p", "text": "A **trie** (prefix tree) has one node per prefix. Walking down the characters of the input reaches the node for that prefix in time proportional to its length. To list completions you could search the whole subtree, which may be huge for short prefixes. The standard fix is to **precompute the top-k suggestions (say 5 to 10) at every node**, ordered by popularity. A lookup is then just 'walk to the node, return its list': a few microseconds, with no scan. Memory is traded for speed, which is a good deal because the structure is read far more than written." },
+    { "type": "h", "text": "Building it" },
+    { "type": "steps", "items": [
+      "**Log** search queries (anonymised) to a stream.",
+      "**Aggregate** counts per query over a window (hour, day), with recency weighting so that trending terms rise.",
+      "**Filter** unsafe, private or low-quality queries.",
+      "**Build** a new trie (or sorted index) offline with the top-k lists.",
+      "**Deploy** the snapshot to serving nodes and swap it in atomically. Real-time updates for breaking news can go in a small separate structure merged at query time."
+    ] },
+    { "type": "p", "text": "Updating a live trie on every query would be expensive and contentious, so rebuilding periodically (and merging a fresh trending layer) is the usual approach." },
+    { "type": "h", "text": "Serving at scale" },
+    { "type": "list", "items": [
+      "**Shard by prefix** (first one or two characters) or replicate the whole trie to every serving node. A trie of 100 million queries with top-k lists can fit in memory on a modest cluster.",
+      "**Cache aggressively:** short prefixes are enormously popular, so cache their results at the CDN or edge with a short TTL. Browsers can cache too.",
+      "**Debounce on the client:** wait 50 to 150 ms after the last keystroke before sending, and cancel outdated requests, so fast typists do not generate a request per character.",
+      "**Respond with the minimum:** a short list of strings.",
+      "**Rank** by popularity, recency, the user's location and history, and language, but keep the logic cheap on the hot path."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**A search box** receiving 100,000 searches per second at peak, with an average of 6 keystrokes that trigger suggestions." },
+    { "type": "steps", "items": [
+      "Suggestion requests: `100,000 × 6 = 600,000` per second at peak. A cache hit ratio of 80% on common prefixes at the edge leaves about 120,000 per second for the origin.",
+      "Debouncing by 100 ms cuts the requests from fast typists roughly in half, leaving about 60,000 per second.",
+      "Each serving node holds the full trie (about 4 GB) and handles about 20,000 lookups per second, since each lookup is microseconds of work plus network cost. Four nodes cover the load; run eight for headroom and redundancy.",
+      "Every hour, an offline job aggregates the last day of queries, builds a new trie and ships it. The nodes load it in the background and swap atomically.",
+      "A breaking news event is picked up by a streaming job into a small 'trending' structure merged with the main results at query time."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Top-k stored at each trie node", "gain": "Constant-time lookups.", "cost": "More memory, and lists must be rebuilt when popularity changes." },
+    { "choice": "Offline rebuilds", "gain": "Simple and fast to serve.", "cost": "New trends take time to appear unless a fast layer is added." },
+    { "choice": "Aggressive caching", "gain": "Low latency and load.", "cost": "Slightly stale suggestions." },
+    { "choice": "Personalised suggestions", "gain": "Higher relevance.", "cost": "Less cacheable, and privacy concerns." }
+  ],
+  "failures": [
+    { "scenario": "Offensive or private suggestions", "impact": "Harmful or personal queries get suggested, damaging users and the product.", "mitigation": "Filtering, minimum popularity thresholds and blocklists." },
+    { "scenario": "Out-of-order responses", "impact": "A slow response for `pi` arrives after the one for `pizza` and overwrites it.", "mitigation": "Cancel or ignore responses that do not match the current input." },
+    { "scenario": "Request storm from keystrokes", "impact": "No debouncing multiplies load several times over.", "mitigation": "Debounce, cache, and rate limit per client." },
+    { "scenario": "Stale or missing trends", "impact": "Suggestions miss what everyone is searching for right now.", "mitigation": "A real-time trending layer merged with the base structure." }
+  ],
+  "realWorld": [
+    { "tech": "Google and Bing search suggestions", "usage": "Prefix-based suggestions ranked by popularity and context, with strong filtering." },
+    { "tech": "Elasticsearch completion suggester", "usage": "Uses finite-state transducers, a compact relative of the trie, held in memory." },
+    { "tech": "Redis sorted sets", "usage": "A simple way to implement prefix lookups for smaller catalogues." }
+  ],
+  "interview": {
+    "expect": [
+      "Design an autocomplete service.",
+      "How do you keep latency under 100 ms?",
+      "How do suggestions update as popularity changes?"
+    ],
+    "listenFor": [
+      "You use a trie with precomputed top-k, and explain why.",
+      "You separate the offline build from the online serving path.",
+      "You include caching and debouncing."
+    ]
+  },
+  "quiz": [
+    { "q": "Why store the top-k suggestions at each trie node?", "choices": ["To reduce disk use","To encrypt prefixes","So a lookup returns the answer without scanning the subtree","To avoid caching"], "answer": 2, "why": "Precomputing the best few completions per prefix turns a potentially large search into a walk down the prefix." },
+    { "q": "Which client-side technique cuts the number of suggestion requests?", "choices": ["Debouncing keystrokes and cancelling stale requests","Sending on every key","Longer queries","Disabling the cache"], "answer": 0, "why": "Waiting briefly after the last keystroke avoids requests for text the user has already typed past." },
+    { "q": "Why rebuild the trie offline instead of updating it on every query?", "choices": ["Queries are secret","It is required by law","Tries cannot change","Live updates would be costly and contended, and popularity needs aggregation"], "answer": 3, "why": "Aggregating counts and rebuilding periodically is cheaper and simpler. A small fast layer can cover breaking trends." },
+    { "q": "600,000 suggestion requests per second with an 80% cache hit ratio. About how many reach the origin?", "choices": ["60,000","120,000","480,000","600,000"], "answer": 1, "why": "20% of 600,000 is 120,000 requests per second." }
+  ],
+  "related": { "concepts": ["trie", "typeahead", "top-k"] },
+  "references": [
+    { "title": "Elasticsearch: Completion suggester", "url": "https://www.elastic.co/guide/en/elasticsearch/reference/current/search-suggesters.html#completion-suggester", "note": "in-memory FST based suggestions", "checked": "2026-11-30" },
+    { "title": "Hsu and Ottaviano, Space-efficient data structures for top-k completion (WWW 2013)", "url": "https://dl.acm.org/doi/10.1145/2488388.2488440", "note": "compact structures for suggestions", "checked": "2026-11-30" },
+    { "title": "Trie (Wikipedia)", "url": "https://en.wikipedia.org/wiki/Trie", "note": "the data structure and its variants", "checked": "2026-11-30" }
+  ],
+  "video": null
+}

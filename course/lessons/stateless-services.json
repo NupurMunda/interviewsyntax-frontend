@@ -1,0 +1,97 @@
+{
+  "slug": "stateless-services",
+  "title": "Stateless services",
+  "module": "scalability",
+  "level": "core",
+  "minutes": 12,
+  "written": "2026-11-29",
+  "summary": "Keep per-user state out of the server so that any server can handle any request, and see where that state goes instead.",
+  "prerequisites": ["vertical-vs-horizontal"],
+  "objectives": [
+    "Define a stateless service and why it scales and recovers easily.",
+    "Identify hidden state: sessions, local files, in-memory caches, background jobs.",
+    "Move state to the right place: client tokens, a shared store or the database.",
+    "Explain sticky sessions and why they are a compromise."
+  ],
+  "problem": [
+    { "type": "p", "text": "A server is **stateful** when its answer depends on something it remembers from earlier requests, such as a login session in its memory or an uploaded file on its disk. Then the load balancer cannot send the next request to just any server, and when that server dies the state dies with it." },
+    { "type": "p", "text": "A **stateless** service treats each request as self-contained: everything it needs arrives with the request or is fetched from a shared store. Servers become interchangeable, so you can add, remove, restart or replace them freely." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 220, "alt": "Several identical stateless application servers behind a load balancer all read and write state in a shared session store and database.", "caption": "The servers hold no state, so the load balancer can use any of them. State lives in shared stores.",
+      "nodes": [
+        { "id": "lb", "label": "Load balancer", "x": 10, "y": 85, "w": 130 },
+        { "id": "a", "label": "App 1", "x": 220, "y": 10, "w": 100 },
+        { "id": "b", "label": "App 2", "x": 220, "y": 85, "w": 100 },
+        { "id": "c", "label": "App 3", "x": 220, "y": 160, "w": 100 },
+        { "id": "st", "label": "Shared state", "sub": "sessions, data", "x": 440, "y": 80, "w": 160, "h": 54, "kind": "accent" }
+      ],
+      "edges": [ { "from": "lb", "to": "a" }, { "from": "lb", "to": "b" }, { "from": "lb", "to": "c" }, { "from": "a", "to": "st" }, { "from": "b", "to": "st" }, { "from": "c", "to": "st" } ] },
+    { "type": "h", "text": "Hidden state to look for" },
+    { "type": "list", "items": [
+      "**Sessions** held in process memory.",
+      "**Uploaded or generated files** written to local disk.",
+      "**In-process caches and counters**, which differ between servers (rate limits, for instance).",
+      "**Scheduled or background jobs** that run on one particular server.",
+      "**Connection state**, such as WebSockets, which is inherently per-server (handled with a pub/sub layer)."
+    ] },
+    { "type": "h", "text": "Where the state goes" },
+    { "type": "list", "items": [
+      "**With the client:** a signed token (such as a JWT) or a cookie carries the identity or small state. Servers verify it without remembering anything. Keep it small, signed, and never trust unsigned data.",
+      "**In a shared store:** a session ID in a cookie, and the session data in Redis or a database that every server can reach.",
+      "**In the database or object store:** durable data and files, never on a server's local disk.",
+      "**Sticky sessions** (the load balancer always sends a user to the same server) hide statefulness but do not remove it: the state is lost if that server fails, and load becomes uneven."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**Making a login system stateless.** Today the server keeps `sessions[sessionId] = user` in memory, behind a load balancer with sticky sessions." },
+    { "type": "steps", "items": [
+      "**Problem 1:** a deploy restarts servers, and every user is logged out. **Problem 2:** a server dies and its users must log in again. **Problem 3:** sticky routing makes one popular server hot.",
+      "**Option A, shared session store:** the cookie holds only a random session ID. Every server looks the session up in Redis (about 1 ms). Sessions survive restarts and any server can answer.",
+      "**Option B, signed token:** the cookie holds a signed token with the user ID and expiry. No lookup is needed, but you cannot revoke it instantly unless you keep a deny list or use short expiry with refresh.",
+      "Uploads now go straight to object storage, and any server can serve the link. Cron jobs move to a scheduler that runs one copy."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Shared session store", "gain": "Easy revocation and small cookies.", "cost": "A lookup per request and a store that must be highly available." },
+    { "choice": "Signed client tokens", "gain": "No per-request lookup and no shared store.", "cost": "Harder to revoke, size limits, and exposure if the signing key leaks." },
+    { "choice": "Sticky sessions", "gain": "Quick fix for stateful code, with local caching benefits.", "cost": "Uneven load, lost state on failure, and complicated scaling." },
+    { "choice": "Fully stateless design", "gain": "Easy scaling, deploys and failure recovery.", "cost": "More network calls to fetch state, and a shared store to operate." }
+  ],
+  "failures": [
+    { "scenario": "Server restart logs everyone out", "impact": "Each deploy or crash drops the sessions held in memory.", "mitigation": "Store sessions outside the process." },
+    { "scenario": "Shared session store outage", "impact": "Every server fails to authenticate, so the whole site is down.", "mitigation": "Replicate the store, set timeouts, and consider a fallback to short-lived signed tokens." },
+    { "scenario": "Local files on one server", "impact": "A user uploads a file, and the next request lands on a server that does not have it.", "mitigation": "Use shared object storage." },
+    { "scenario": "Duplicate scheduled jobs", "impact": "Every server runs the same cron task, so emails are sent N times.", "mitigation": "Run jobs in one scheduler, or take a distributed lock or lease." }
+  ],
+  "realWorld": [
+    { "tech": "12-Factor App", "usage": "Its rule that processes are stateless and share-nothing is the basis of most cloud-native services." },
+    { "tech": "Redis and Memcached", "usage": "Commonly used as shared session stores." },
+    { "tech": "JSON Web Tokens", "usage": "A widely used signed client-side token format for stateless authentication." }
+  ],
+  "interview": {
+    "expect": [
+      "How do you make this service horizontally scalable?",
+      "Where do you store user sessions?",
+      "What are sticky sessions and when would you avoid them?"
+    ],
+    "listenFor": [
+      "You list the hidden state and place each piece deliberately.",
+      "You discuss revocation for token-based sessions.",
+      "You treat the shared store as something that also needs availability."
+    ]
+  },
+  "quiz": [
+    { "q": "Why can a load balancer send any request to any server when services are stateless?", "choices": ["Each request carries or can fetch everything needed, so no server depends on earlier requests","Servers are identical in hardware","TLS is terminated early","DNS routes it"], "answer": 0, "why": "If no server remembers anything between requests, the choice of server does not change the answer." },
+    { "q": "What is a downside of signed client-side tokens?", "choices": ["They need a database lookup","They only work over UDP","They cannot be signed","They are hard to revoke before they expire"], "answer": 3, "why": "The server does not remember issued tokens, so cancelling one early needs a deny list or short lifetimes." },
+    { "q": "Where should uploaded user files be stored in a stateless design?", "choices": ["On each server's local disk","In shared object storage","In a cookie","In the load balancer"], "answer": 1, "why": "Local disk ties the file to one server. Shared object storage lets any server read and write it." },
+    { "q": "What is the main problem with sticky sessions?", "choices": ["They require HTTPS","They are slower than DNS","Load becomes uneven and state is lost if the pinned server fails","They disable caching"], "answer": 2, "why": "Pinning users to servers keeps statefulness, so a failure loses their data and popular servers can overload." }
+  ],
+  "related": { "concepts": ["stateless", "sessions"] },
+  "references": [
+    { "title": "The Twelve-Factor App: Processes", "url": "https://12factor.net/processes", "note": "stateless, share-nothing processes", "checked": "2026-11-29" },
+    { "title": "RFC 7519: JSON Web Token", "url": "https://www.rfc-editor.org/rfc/rfc7519", "note": "the token format", "checked": "2026-11-29" },
+    { "title": "OWASP Session Management Cheat Sheet", "url": "https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html", "note": "secure session handling", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

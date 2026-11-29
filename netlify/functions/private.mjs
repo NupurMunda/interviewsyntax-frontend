@@ -8,6 +8,8 @@
 // /auth/reauth          /v1/auth/reauth        POST
 // /me                   /v1/me                 GET, DELETE
 // /me/progress          /v1/me/progress        GET, PUT
+// /me/lessons           /v1/me/lessons         GET
+// /me/lessons/:slug     /v1/me/lessons/:slug   PUT
 // /me/companies         /v1/me/companies       GET
 // /me/companies/:slug   /v1/me/companies/:slug PUT
 // /me/dashboard         /v1/me/dashboard       GET
@@ -36,6 +38,8 @@ const ROUTES = [
   { label: '/me', method: 'DELETE', path: /^\/me$/, upstream: '/v1/me', body: true, session: 'required' },
   { label: '/me/progress', method: 'GET', path: /^\/me\/progress$/, upstream: '/v1/me/progress', session: 'required' },
   { label: '/me/progress', method: 'PUT', path: /^\/me\/progress$/, upstream: '/v1/me/progress', body: true, session: 'required' },
+  { label: '/me/lessons', method: 'GET', path: new RegExp('^/me/lessons$'), upstream: '/v1/me/lessons', session: 'required' },
+  { label: '/me/lessons/:slug', method: 'PUT', path: new RegExp(`^/me/lessons/(${SLUG})$`), upstream: '/v1/me/lessons/', body: true, session: 'required', slug: true },
   { label: '/me/companies', method: 'GET', path: /^\/me\/companies$/, upstream: '/v1/me/companies', session: 'required' },
   { label: '/me/companies/:slug', method: 'PUT', path: new RegExp(`^/me/companies/(${SLUG})$`), upstream: '/v1/me/companies/', body: true, session: 'required', slug: true },
   { label: '/me/marks', method: 'GET', path: /^\/me\/marks$/, upstream: '/v1/me/marks', session: 'required', query: ['type', 'status', 'page'] },

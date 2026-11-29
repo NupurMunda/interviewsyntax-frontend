@@ -1,0 +1,116 @@
+{
+  "slug": "walkthrough-url-shortener",
+  "title": "Walkthrough: a URL shortener",
+  "module": "walkthroughs",
+  "level": "core",
+  "minutes": 20,
+  "written": "2026-11-30",
+  "summary": "A complete design from requirements to deep dives: generating short codes, a read-heavy redirect path, caching and failure handling.",
+  "prerequisites": ["interview-steps", "caching", "sharding-and-partitioning", "pagination-and-idempotency-keys"],
+  "objectives": [
+    "Apply the interview framework end to end to a small but complete system.",
+    "Compare code generation strategies: hashing, counters and pre-generated ranges.",
+    "Design a cache-heavy redirect path with correct HTTP semantics.",
+    "Identify bottlenecks, failure points and extensions such as analytics and expiry."
+  ],
+  "problem": [
+    { "type": "p", "text": "Design a service that turns a long URL into a short one (`sho.rt/aZ3k9Q`) and redirects visitors who open the short link. It looks easy, and the core is, which is why it is a popular question: the interesting parts are generating unique codes at scale, serving a very read-heavy workload with low latency, and handling edge cases." },
+    { "type": "p", "text": "This lesson follows the framework from earlier in the course. Treat it as a model for how to structure your own answers, and as a worked example of lessons you have already seen." }
+  ],
+  "mechanics": [
+    { "type": "h", "text": "1. Requirements" },
+    { "type": "list", "items": [
+      "**Functional:** create a short link for a long URL; optional custom alias and expiry; redirect from the short link; (later) basic click counts.",
+      "**Non-functional:** redirects must be fast (under 100 ms) and highly available, since a broken link is a broken page elsewhere. Links should not be guessable in order. Short codes must be unique, and a link once created should keep working until it expires.",
+      "**Scale (assumed):** 100 million new links a month; reads outnumber writes by about 100 to 1.",
+      "**Out of scope:** user accounts, a UI and detailed analytics."
+    ] },
+    { "type": "h", "text": "2. Estimates" },
+    { "type": "p", "text": "Writes: `100M / 2.6M s ≈ 40` per second on average, about 120 at peak. Reads: about 4,000 per second on average, perhaps 12,000 at peak. Storage: 100M links a month × 12 months × 5 years = 6 billion links at about 500 bytes each is about 3 TB. A 7-character code from 62 characters (a–z, A–Z, 0–9) gives `62^7 ≈ 3.5 trillion` codes, comfortably more than 6 billion." },
+    { "type": "h", "text": "3. API" },
+    { "type": "list", "items": [
+      "`POST /links` with `{ url, alias?, expiresAt? }` returns `{ code, shortUrl }`. Requires an API key, and accepts an idempotency key so that retries do not create duplicates.",
+      "`GET /{code}` returns `301` (permanent) or `302` (temporary) with a `Location` header, or `404` if unknown or expired."
+    ] },
+    { "type": "diagram", "width": 640, "height": 260, "alt": "Create path: client calls the API, which gets a code from a code generator and writes to the database. Redirect path: client calls the redirect service, which checks the cache first, then the database, and returns an HTTP redirect.", "caption": "A write path that is rare, and a redirect path that is hot and cached.",
+      "nodes": [
+        { "id": "c", "label": "Client", "x": 10, "y": 100, "w": 90 },
+        { "id": "lb", "label": "Load balancer", "x": 130, "y": 100, "w": 120 },
+        { "id": "w", "label": "Create service", "x": 290, "y": 20, "w": 130 },
+        { "id": "g", "label": "Code generator", "x": 460, "y": 20, "w": 150 },
+        { "id": "r", "label": "Redirect service", "x": 290, "y": 180, "w": 140 },
+        { "id": "ca", "label": "Cache", "x": 460, "y": 130, "w": 90, "kind": "accent" },
+        { "id": "db", "label": "Database", "x": 510, "y": 200, "w": 110 }
+      ],
+      "edges": [ { "from": "c", "to": "lb" }, { "from": "lb", "to": "w", "label": "POST" }, { "from": "lb", "to": "r", "label": "GET" }, { "from": "w", "to": "g" }, { "from": "r", "to": "ca" }, { "from": "ca", "to": "db", "label": "miss", "dashed": true } ] },
+    { "type": "h", "text": "4. Data model" },
+    { "type": "p", "text": "One table (or collection) `links(code PK, long_url, created_at, expires_at, owner)`. The main access pattern is a **lookup by code**, which is pure key-value. A relational database with a primary key index handles 12,000 reads per second easily behind a cache, and a key-value store would do as well. The data is small and rarely changes, so replicas and a cache fit naturally." },
+    { "type": "h", "text": "5. Generating codes: the deep dive" },
+    { "type": "list", "items": [
+      "**Hash the URL** (take the first 7 characters of a hash). Simple and stateless, and the same URL yields the same code. But different URLs can **collide**, so you need a check and retry, and one URL shared by several users always maps to one link.",
+      "**Random code with a uniqueness check:** generate a random 7-character code and insert it under a unique constraint. On collision, retry. With 3.5 trillion codes and 6 billion used, collisions are rare (under 0.2%), and each costs one retry. Codes are unguessable.",
+      "**Counter plus base62 encoding:** a global counter gives unique ids that encode to short strings, with no collisions. The counter is a coordination point and codes are **sequential and guessable**, though you can scramble the id with a reversible permutation. To avoid the bottleneck, a service hands each create-server a **range** (say 1 million ids) to use locally and fetches a new range when exhausted. A crashed server wastes at most its unused range, which is fine."
+    ] },
+    { "type": "p", "text": "A reasonable choice: **pre-allocated ranges with a scrambling step**, giving uniqueness without per-request coordination. A simpler alternative that suits many interviews is the random code with a unique constraint." },
+    { "type": "h", "text": "6. The redirect path" },
+    { "type": "list", "items": [
+      "**Cache first:** an in-memory cache (Redis) keyed by code, with an LRU policy. A small share of links gets most of the traffic, so a cache of a few GB achieves a very high hit ratio, and the database sees a small fraction of reads.",
+      "**301 or 302?** A `301` is cached by browsers, which reduces load, but means the redirect cannot be changed or counted later. A `302` always comes back to you, which allows analytics and edits at the cost of load. Choose `302` if clicks matter, otherwise `301`.",
+      "**CDN or edge:** redirects for popular links can be cached at the edge with a short TTL.",
+      "**Negative caching** of unknown codes protects the database from probing."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**Tracing the two flows with real numbers.**" },
+    { "type": "steps", "items": [
+      "**Create:** a client posts a long URL with an idempotency key. The create service takes the next id from its local range (7,412,008), scrambles and base62-encodes it to `aZ3k9Q`, inserts `(aZ3k9Q, url)` into the database, and returns `sho.rt/aZ3k9Q`. A retry with the same key returns the same code.",
+      "**Redirect (cache hit, the common case):** `GET /aZ3k9Q` reaches a redirect server, which finds the URL in Redis in about 1 ms and returns `302 Location: https://...`. End to end well under 50 ms.",
+      "**Redirect (miss):** the server reads the primary key from a database replica (about 5 ms), fills the cache with a TTL, and returns the redirect.",
+      "**Expiry:** `expires_at` is checked on read. A background job deletes expired rows in batches, and cached entries use a TTL no longer than the expiry.",
+      "**Capacity:** 12,000 peak reads per second with a 95% cache hit ratio leaves 600 per second for the database, which is trivial. Two or three redirect servers suffice for load, and we run more for availability across zones."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Random codes with a unique constraint", "gain": "Simple and unguessable.", "cost": "An occasional retry, and a uniqueness check on every create." },
+    { "choice": "Range-allocated counters", "gain": "No collisions and no per-create coordination.", "cost": "A range service to run, and wasted ids on crashes." },
+    { "choice": "301 redirects", "gain": "Browser caching reduces load.", "cost": "Cannot count clicks or change the target easily." },
+    { "choice": "302 redirects", "gain": "Every click reaches you, which allows analytics and changes.", "cost": "More traffic to serve." }
+  ],
+  "failures": [
+    { "scenario": "Cache outage", "impact": "All reads go to the database, which may be overloaded.", "mitigation": "Replicated cache, database read replicas, and rate limits on the redirect path as a safety net." },
+    { "scenario": "Database primary failure", "impact": "Creates fail until failover, though redirects continue from replicas and cache.", "mitigation": "Automatic failover, and queue creates briefly or return a clear error." },
+    { "scenario": "Malicious or abusive links", "impact": "The service is used for phishing or spam.", "mitigation": "Check against blocklists, rate limit creates, and allow takedown." },
+    { "scenario": "Code collisions or leaks of sequence", "impact": "Duplicates or guessable links expose private URLs.", "mitigation": "Unique constraint as the final guard, and scrambled or random codes." }
+  ],
+  "realWorld": [
+    { "tech": "Bitly and TinyURL", "usage": "Production URL shorteners, with analytics, custom domains and abuse handling." },
+    { "tech": "Twitter t.co and Google goo.gl history", "usage": "Large-scale examples; shorteners also act as a point for malware and spam filtering." },
+    { "tech": "Redis and DynamoDB", "usage": "Typical choices for the cache and the key-value store." }
+  ],
+  "interview": {
+    "expect": [
+      "Design a URL shortener.",
+      "How do you generate unique short codes at scale?",
+      "301 or 302, and why?",
+      "What happens if the cache or database fails?"
+    ],
+    "listenFor": [
+      "Estimates that show the system is small and read-heavy.",
+      "A clear comparison of code generation strategies, with a choice.",
+      "Caching, HTTP semantics and failure handling."
+    ]
+  },
+  "quiz": [
+    { "q": "Why is a 7-character base62 code enough for billions of links?", "choices": ["Because 7 is lucky","62^7 is about 3.5 trillion possible codes","Codes are reused","The database compresses them"], "answer": 1, "why": "62 symbols over 7 positions gives about 3.5 trillion combinations, far more than 6 billion links." },
+    { "q": "What is the downside of a 301 redirect?", "choices": ["It is slower","It breaks TLS","Browsers cache it, so you cannot count or change later clicks","It uses UDP"], "answer": 2, "why": "A permanent redirect is remembered by clients, so later requests may never reach your service." },
+    { "q": "How do pre-allocated id ranges help?", "choices": ["Each server can create unique codes locally without contacting a central counter on every request","They hide the database","They avoid base62","They remove the cache"], "answer": 0, "why": "Ranges move coordination from every request to an occasional range fetch." },
+    { "q": "At 12,000 peak reads per second and a 95% cache hit ratio, about how many reach the database?", "choices": ["60","12,000","6,000","600"], "answer": 3, "why": "5% of 12,000 is 600 requests per second." }
+  ],
+  "related": { "concepts": ["URL shortener", "key generation"] },
+  "references": [
+    { "title": "RFC 9110: HTTP Semantics, redirection status codes", "url": "https://www.rfc-editor.org/rfc/rfc9110#name-redirection-3xx", "note": "301, 302, 307 and 308", "checked": "2026-11-30" },
+    { "title": "Redis documentation: Key eviction", "url": "https://redis.io/docs/latest/develop/reference/eviction/", "note": "using Redis as an LRU cache", "checked": "2026-11-30" },
+    { "title": "Amazon Builders' Library: Avoiding insurmountable queue backlogs", "url": "https://aws.amazon.com/builders-library/avoiding-insurmountable-queue-backlogs/", "note": "protecting the read path under load", "checked": "2026-11-30" }
+  ],
+  "video": null
+}

@@ -1,0 +1,99 @@
+{
+  "slug": "how-this-course-works",
+  "title": "How this course works",
+  "module": "orientation",
+  "level": "core",
+  "minutes": 8,
+  "written": "2026-11-29",
+  "summary": "What a lesson contains, how to use the simulations, and how to turn reading into interview skill.",
+  "prerequisites": [],
+  "objectives": [
+    "Know the parts of every lesson and what each one is for.",
+    "Use the simulations: play, pause, step, go back, reset, change parameters and break things on purpose.",
+    "Follow a study plan that moves from fundamentals to full designs, using the practice questions as the test.",
+    "Know what this course assumes and what it does not try to cover."
+  ],
+  "problem": [
+    { "type": "p", "text": "System design interviews are open-ended. There is no single right answer, and memorising the architecture of one famous system does not help when the question changes. What carries over is a set of **mechanisms** (caching, replication, queues, rate limiting) and the habit of asking what each one costs and how it fails." },
+    { "type": "p", "text": "This course teaches those mechanisms in dependency order, so that each lesson only uses ideas from earlier ones. It starts with numbers and networking, builds up through storage, distribution and reliability, then turns to the interview itself and finishes with complete designs." },
+    { "type": "callout", "text": "The goal is not to remember answers. It is to be able to explain why a design works, what it costs, and how it breaks." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 150, "alt": "The six parts of every lesson in order: the problem, how it works, a worked example, trade-offs and failures, the interview angle, and a knowledge check.", "caption": "Every lesson follows the same path, so you always know where you are.",
+      "nodes": [
+        { "id": "p", "label": "Problem", "x": 10, "y": 50, "w": 90 },
+        { "id": "h", "label": "How it works", "x": 118, "y": 50, "w": 100 },
+        { "id": "e", "label": "Example", "x": 236, "y": 50, "w": 90 },
+        { "id": "t", "label": "Trade-offs", "sub": "and failures", "x": 344, "y": 50, "w": 100 },
+        { "id": "i", "label": "Interview", "x": 462, "y": 50, "w": 80 },
+        { "id": "q", "label": "Check", "x": 560, "y": 50, "w": 70 }
+      ],
+      "edges": [ { "from": "p", "to": "h" }, { "from": "h", "to": "e" }, { "from": "e", "to": "t" }, { "from": "t", "to": "i" }, { "from": "i", "to": "q" } ] },
+    { "type": "h", "text": "The parts of a lesson" },
+    { "type": "list", "items": [
+      "**What you will learn** lists the objectives, and the lessons you should have done first.",
+      "**The problem** explains why the mechanism exists before showing it.",
+      "**How it works** has the mechanism, a diagram and, where it helps, a simulation.",
+      "**A worked example** puts numbers on it.",
+      "**Trade-offs and failure scenarios** are what interviewers probe: what you give up, and how it breaks.",
+      "**In real systems** names technologies that use it, so you can connect theory to tools.",
+      "**In the interview** lists the questions to expect and what a strong answer includes.",
+      "**Check your understanding** is a short quiz with explanations. Your best score is saved on this device.",
+      "**References** point to papers, standards and documentation for going deeper."
+    ] },
+    { "type": "h", "text": "Using the simulations" },
+    { "type": "p", "text": "A simulation is a small working model, not a recording. **Step** moves one event forward, **Play** runs them automatically, **Back** undoes a step, **Reset** starts again, and the speed buttons change the pace. The sliders and menus change the scenario, and the amber buttons inject a failure. Try this one now: step through, then press the stampede button and watch what happens to the database reads." },
+    { "type": "scene", "ref": "cache" }
+  ],
+  "example": [
+    { "type": "p", "text": "**A suggested path for someone preparing for an interview in four weeks.**" },
+    { "type": "steps", "items": [
+      "**Week 1: numbers and networking** (modules 0 and 1). Be able to estimate load and explain a request from click to response.",
+      "**Week 2: scaling and data** (modules 2 to 4). Load balancing, caching, databases, replication and sharding.",
+      "**Week 3: distribution and reliability** (modules 5 to 8). Consistency, consensus, messaging, rate limiting, retries.",
+      "**Week 4: put it together** (modules 9 to 12). Search and storage, security and observability, the interview framework, then the walkthroughs.",
+      "Throughout: after each module, attempt the related questions in the Practice list *before* reading their solutions, and say your answer out loud."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Reading lessons in order", "gain": "Each idea builds on the last, with no gaps.", "cost": "Slower if you already know a topic. Skip ahead and use the prerequisites list to find gaps." },
+    { "choice": "Jumping straight to the practice questions", "gain": "Fast, and it shows you what you do not know.", "cost": "Without the mechanisms you copy solutions instead of understanding them." },
+    { "choice": "Breadth first, then depth", "gain": "You can draw a complete design early, which is what an interview needs.", "cost": "Early designs are shallow, so plan time to revisit the advanced lessons." },
+    { "choice": "Memorising designs", "gain": "Quick recall for questions you have seen.", "cost": "It fails the moment the question changes. Mechanisms transfer, designs do not." }
+  ],
+  "failures": [
+    { "scenario": "Passive reading", "impact": "It feels like learning, but you cannot reproduce the idea a week later.", "mitigation": "Close the lesson and explain it from memory, then compare. Use the quiz and the simulations." },
+    { "scenario": "Skipping the numbers", "impact": "Designs have no justification for their choices, and you cannot say whether one server or a hundred is needed.", "mitigation": "Do module 0 and estimate for every practice question." },
+    { "scenario": "Collecting buzzwords", "impact": "You name Kafka or Redis without being able to say why or what it costs.", "mitigation": "For every component you add, state the problem it solves and one way it fails." },
+    { "scenario": "Never practising out loud", "impact": "You know the content but cannot structure an answer in 45 minutes.", "mitigation": "Practise with a timer and a friend, using the interview framework in module 11." }
+  ],
+  "realWorld": [
+    { "tech": "Design documents", "usage": "Engineering teams write short design documents that state the problem, the options and their trade-offs. The same structure is used in these lessons and in interviews." },
+    { "tech": "Postmortems", "usage": "Public incident reports from large companies show failure scenarios in real systems and are excellent practice reading." },
+    { "tech": "Engineering blogs and papers", "usage": "Most mechanisms here were described first in papers or engineering posts. The references in each lesson point to them." }
+  ],
+  "interview": {
+    "expect": [
+      "Tell me how you would prepare for a system design interview.",
+      "How do you decide how much detail to go into?",
+      "Walk me through how you approach an open-ended design problem."
+    ],
+    "listenFor": [
+      "A repeatable structure instead of an improvised tour of technologies.",
+      "Numbers and requirements before components.",
+      "Trade-offs and failure modes stated without being asked."
+    ]
+  },
+  "quiz": [
+    { "q": "Which is the best use of the Practice questions list while following this course?", "choices": ["Read the solutions first so you know the answer","Only use them in the last week","Memorise the diagrams","Attempt each question yourself after the related lessons, then compare with the solutions"], "answer": 3, "why": "Attempting first shows you what you actually understand. Reading the solution first turns the exercise into recognition." },
+    { "q": "What does the Back button do in a simulation?", "choices": ["Restarts it from the beginning","Undoes the last step or action","Reduces the speed","Closes the lesson"], "answer": 1, "why": "Back removes the last step from the simulation's history, so you can replay a moment. Reset is the button that restarts." },
+    { "q": "Why is every lesson organised around trade-offs and failures?", "choices": ["To make lessons longer","Because mechanisms are all equivalent","Because those are what interviewers probe and what real designs hinge on","Because numbers do not matter"], "answer": 2, "why": "Any mechanism can be described in a sentence. Knowing what it costs and how it breaks is what separates understanding from recall." }
+  ],
+  "related": { "concepts": ["study plan"] },
+  "references": [
+    { "title": "Google SRE Book: Postmortem culture", "url": "https://sre.google/sre-book/postmortem-culture/", "note": "learning from failures", "checked": "2026-11-29" },
+    { "title": "Designing Data-Intensive Applications (book page)", "url": "https://dataintensive.net/", "note": "recommended reading that goes deeper on most modules", "checked": "2026-11-29" },
+    { "title": "Amazon Builders' Library", "url": "https://aws.amazon.com/builders-library/", "note": "practical articles on reliability and architecture", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

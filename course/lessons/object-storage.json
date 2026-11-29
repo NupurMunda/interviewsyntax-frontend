@@ -1,0 +1,105 @@
+{
+  "slug": "object-storage",
+  "title": "Object storage",
+  "module": "storage-and-search",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-30",
+  "summary": "Storing huge numbers of files cheaply and durably: buckets, keys, immutability, multipart upload, erasure coding and presigned URLs.",
+  "prerequisites": ["replication", "sharding-and-partitioning"],
+  "objectives": [
+    "Explain the object model: buckets, keys, immutable objects and metadata.",
+    "Contrast object storage with block and file storage.",
+    "Describe how durability is achieved: replication and erasure coding.",
+    "Use multipart and resumable uploads, presigned URLs and lifecycle rules."
+  ],
+  "problem": [
+    { "type": "p", "text": "Photos, videos, backups, logs and documents are large, numerous and rarely modified. Putting them in a relational database bloats it and makes it slow and expensive. A file system on one server does not scale or survive failures. **Object storage** is built for exactly this: practically unlimited capacity, very high durability, simple access over HTTP, and low cost per gigabyte." },
+    { "type": "p", "text": "The trade is that you give up in-place edits, locks and low-latency random access. For most file-like data that is a good bargain, and it shapes how you design uploads, downloads and metadata around it." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 220, "alt": "A client uploads a large file in parts to an object store through a presigned URL. The store keeps the object split into data and parity chunks across several machines and zones.", "caption": "Clients talk HTTP to a flat namespace. Underneath, data is spread across many machines.",
+      "nodes": [
+        { "id": "c", "label": "Client", "x": 10, "y": 85, "w": 100 },
+        { "id": "api", "label": "Object API", "sub": "PUT / GET by key", "x": 190, "y": 85, "w": 140, "kind": "accent" },
+        { "id": "d1", "label": "Chunk 1", "sub": "zone A", "x": 450, "y": 10, "w": 110 },
+        { "id": "d2", "label": "Chunk 2", "sub": "zone B", "x": 450, "y": 75, "w": 110 },
+        { "id": "d3", "label": "Parity", "sub": "zone C", "x": 450, "y": 140, "w": 110 }
+      ],
+      "edges": [ { "from": "c", "to": "api" }, { "from": "api", "to": "d1" }, { "from": "api", "to": "d2" }, { "from": "api", "to": "d3" } ] },
+    { "type": "h", "text": "The model" },
+    { "type": "list", "items": [
+      "**Bucket:** a top-level container with its own access policy.",
+      "**Key:** a unique name inside a bucket (`photos/2026/11/cat.jpg`). The namespace is **flat**. The slashes only look like folders, and 'listing a folder' is a prefix search.",
+      "**Object:** the bytes plus metadata (content type, custom tags, checksums). Objects are **immutable**: you replace the whole object rather than edit part of it. Versioning can keep the older ones.",
+      "**API over HTTP:** PUT, GET, DELETE, LIST. No directories, locking or random writes."
+    ] },
+    { "type": "h", "text": "Compared with other storage" },
+    { "type": "list", "items": [
+      "**Block storage** (a disk attached to a server): low latency random reads and writes, for databases and operating systems. Limited in size and tied to one machine.",
+      "**File storage** (a shared file system): hierarchy, locking and partial updates, shared among servers. Harder to scale.",
+      "**Object storage:** the most scalable and cheapest, with higher latency (tens of milliseconds) and whole-object semantics."
+    ] },
+    { "type": "h", "text": "Durability" },
+    { "type": "p", "text": "Providers advertise very high durability, such as 'eleven nines' (99.999999999% per year). It comes from storing data across several zones. **Replication** keeps full copies (3× storage). **Erasure coding** splits an object into `k` data chunks plus `m` parity chunks, so any `k` chunks are enough to rebuild it. For example 6 data plus 3 parity chunks survive losing any 3, using 1.5× storage instead of 3×, at the cost of more CPU and network when reconstructing. Background scrubbing checks checksums and repairs damaged chunks." },
+    { "type": "h", "text": "Working with large files" },
+    { "type": "list", "items": [
+      "**Multipart upload:** split a big file into parts (for example 8 to 100 MB), upload them in parallel, retry just the failed ones, and then complete. Faster, and resumable.",
+      "**Presigned URLs:** the server signs a time-limited URL that lets the client upload or download **directly** to and from storage. The application server never carries the bytes, which saves bandwidth and CPU and avoids a bottleneck.",
+      "**Lifecycle rules:** move old objects to cheaper, slower tiers (archive) and delete them after a set time.",
+      "**CDN in front** for popular downloads."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**A video-sharing site** accepting 5 GB uploads." },
+    { "type": "steps", "items": [
+      "The client asks the API for an upload. The API creates a multipart upload and returns presigned URLs for each part (say 64 parts of 80 MB).",
+      "The browser uploads parts in parallel straight to object storage, retrying any that fail. The API server never sees the video bytes.",
+      "When all parts are in, the client calls 'complete'. Storage assembles the object, and an event notification triggers a transcoding job through a queue.",
+      "Transcoded renditions are stored as new objects, and served through a CDN with long cache lifetimes.",
+      "After 90 days, the raw originals move to an archive tier automatically by lifecycle rule, cutting storage cost by about 80%."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Object storage", "gain": "Huge scale, high durability and low cost.", "cost": "Higher latency, no partial update, and no locking or transactions." },
+    { "choice": "Erasure coding", "gain": "Lower storage overhead than replication.", "cost": "More CPU and network traffic for reads under failure and for repairs." },
+    { "choice": "Presigned URLs", "gain": "Offloads data transfer from your servers.", "cost": "Less control over each request, so validate afterwards and set tight expiry." },
+    { "choice": "Versioning", "gain": "Recovery from overwrites and deletes.", "cost": "More storage." }
+  ],
+  "failures": [
+    { "scenario": "Public bucket by mistake", "impact": "Private data is exposed to the internet.", "mitigation": "Block public access by default, and audit policies." },
+    { "scenario": "Incomplete multipart uploads", "impact": "Abandoned parts keep consuming storage and costing money.", "mitigation": "Lifecycle rules to abort stale uploads." },
+    { "scenario": "Accidental deletion or overwrite", "impact": "Data is lost.", "mitigation": "Versioning, delete protection and cross-region replication." },
+    { "scenario": "Hot prefix or request spikes", "impact": "Throttling when one key range receives massive request rates.", "mitigation": "Spread keys, cache with a CDN and retry with backoff." }
+  ],
+  "realWorld": [
+    { "tech": "Amazon S3, Google Cloud Storage and Azure Blob Storage", "usage": "The standard managed object stores." },
+    { "tech": "MinIO and Ceph", "usage": "Self-hosted, S3-compatible object storage." },
+    { "tech": "Data lakes", "usage": "Analytics platforms store files such as Parquet in object storage and query them in place." }
+  ],
+  "interview": {
+    "expect": [
+      "Where would you store user-uploaded images and videos?",
+      "How would you handle uploading a very large file?",
+      "How does object storage achieve durability?"
+    ],
+    "listenFor": [
+      "You separate bytes (object store) from metadata (database).",
+      "You use presigned URLs and multipart upload.",
+      "You can explain erasure coding versus replication."
+    ]
+  },
+  "quiz": [
+    { "q": "Why is a presigned URL useful for uploads?", "choices": ["The client sends bytes directly to storage, so your servers do not carry the traffic","It encrypts the file","It compresses video","It removes the need for keys"], "answer": 0, "why": "Offloading the transfer saves bandwidth and CPU on your servers, with access limited by the signature and expiry." },
+    { "q": "An object is stored with 6 data and 3 parity chunks. What is the storage overhead?", "choices": ["1×","9×","3×","1.5×"], "answer": 3, "why": "9 chunks for 6 chunks of data is 1.5×, compared with 3× for triple replication, and it survives any 3 lost chunks." },
+    { "q": "What can you NOT do to an object in a typical object store?", "choices": ["Replace it entirely","Modify bytes in the middle in place","Delete it","Read it by key"], "answer": 1, "why": "Objects are immutable: you write a new version of the whole object." },
+    { "q": "What are 'folders' in a bucket?", "choices": ["Real directories","Separate buckets","Key prefixes in a flat namespace","Partitions"], "answer": 2, "why": "Names with slashes are just strings, and listing a folder is a prefix query." }
+  ],
+  "related": { "concepts": ["object storage", "erasure coding", "multipart upload"] },
+  "references": [
+    { "title": "Amazon S3: Uploading and copying objects using multipart upload", "url": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html", "note": "parts, retries and completion", "checked": "2026-11-30" },
+    { "title": "Amazon S3: Sharing objects with presigned URLs", "url": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/ShareObjectPreSignedURL.html", "note": "time-limited direct access", "checked": "2026-11-30" },
+    { "title": "Huang et al., Erasure coding in Windows Azure Storage (USENIX ATC 2012)", "url": "https://www.usenix.org/conference/atc12/technical-sessions/presentation/huang", "note": "reducing overhead with erasure codes", "checked": "2026-11-30" }
+  ],
+  "video": null
+}

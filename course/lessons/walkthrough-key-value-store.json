@@ -1,0 +1,107 @@
+{
+  "slug": "walkthrough-key-value-store",
+  "title": "Walkthrough: a distributed key-value store",
+  "module": "walkthroughs",
+  "level": "core",
+  "minutes": 25,
+  "written": "2026-11-30",
+  "summary": "Assembling partitioning, replication, quorums, failure detection and storage into a Dynamo-style key-value store.",
+  "prerequisites": ["interview-steps", "consistent-hashing", "replication", "quorums", "gossip-and-failure-detection", "indexing"],
+  "objectives": [
+    "Combine consistent hashing, replication and quorums into one coherent design.",
+    "Explain a write and a read path through a leaderless store.",
+    "Describe conflict handling, repair and the storage engine on each node.",
+    "State the guarantees honestly, including what the design cannot promise."
+  ],
+  "problem": [
+    { "type": "p", "text": "Design a distributed key-value store: `put(key, value)` and `get(key)`, with huge data, very high throughput, low latency and no single point of failure, tolerating node and data centre failures. This question brings together most of the earlier lessons, so it is a good test of whether they fit together in your head." },
+    { "type": "p", "text": "The design follows the Dynamo family of systems. Where this walkthrough says 'default', real products differ, so state your choices as choices." }
+  ],
+  "mechanics": [
+    { "type": "h", "text": "1. Requirements" },
+    { "type": "list", "items": [
+      "**Functional:** `put`, `get`, `delete`; values up to about 1 MB; optional TTL.",
+      "**Non-functional:** single-digit millisecond reads and writes at the 99th percentile; horizontally scalable to hundreds of nodes; highly available (accepts writes even during failures); **tunable consistency**; durable.",
+      "**Scale (assumed):** 100 TB of data, 1 million operations per second, spread across data centres.",
+      "**Out of scope:** secondary indexes and multi-key transactions."
+    ] },
+    { "type": "h", "text": "2. Partitioning" },
+    { "type": "p", "text": "Use **consistent hashing** with **virtual nodes**: the keyspace is a ring, each physical node owns many points, and a key belongs to the first node clockwise from its hash. Adding or removing a node moves only a small share of keys, and virtual nodes spread load evenly and let stronger machines own more points. Any node can act as **coordinator** for a request: it hashes the key, finds the owners and forwards. Clients or a routing layer cache the ring." },
+    { "type": "scene", "ref": "ring" },
+    { "type": "h", "text": "3. Replication and quorums" },
+    { "type": "p", "text": "Each key is stored on **N = 3** nodes: the owner and the next two distinct nodes on the ring, chosen in **different racks or zones**. A write is acknowledged after **W** replicas confirm, and a read waits for **R** replicas, with **W + R > N** (for example 2 and 2) for a good chance of reading the latest write. Tuning W and R per request lets applications choose speed or safety: `W = 1` for fast writes of low-value data, `W = 2, R = 2` as the default." },
+    { "type": "diagram", "width": 640, "height": 250, "alt": "A client sends a put to a coordinator node. The coordinator hashes the key, finds three replica nodes on the ring, writes to all three, and acknowledges the client after two confirm. Hinted handoff stores writes for a down replica.", "caption": "Write path: coordinator, three replicas, acknowledge at W = 2.",
+      "nodes": [
+        { "id": "c", "label": "Client", "x": 10, "y": 100, "w": 90 },
+        { "id": "co", "label": "Coordinator", "sub": "any node", "x": 140, "y": 90, "w": 130, "h": 54, "kind": "accent" },
+        { "id": "r1", "label": "Replica 1", "sub": "zone A", "x": 400, "y": 10, "w": 130, "kind": "ok" },
+        { "id": "r2", "label": "Replica 2", "sub": "zone B", "x": 400, "y": 90, "w": 130, "kind": "ok" },
+        { "id": "r3", "label": "Replica 3", "sub": "zone C, down", "x": 400, "y": 170, "w": 130, "kind": "bad" }
+      ],
+      "edges": [ { "from": "c", "to": "co", "label": "put" }, { "from": "co", "to": "r1" }, { "from": "co", "to": "r2" }, { "from": "co", "to": "r3", "dashed": true } ] },
+    { "type": "h", "text": "4. Write and read paths" },
+    { "type": "steps", "items": [
+      "**Write:** the coordinator attaches a version (a vector clock or timestamp), sends the write to the N replicas, and returns success once W have acknowledged. If a replica is down, another node holds the write as a **hint** and hands it over when the replica returns (**hinted handoff**).",
+      "**Read:** the coordinator asks the replicas, waits for R responses, and returns the newest version. If replicas disagree, it **repairs** the stale ones in the background (**read repair**). Concurrent versions that cannot be ordered are returned as **siblings** for the application to merge, or resolved by last-write-wins for simplicity, accepting the risk of lost updates.",
+      "**Anti-entropy:** nodes periodically compare **Merkle trees** of their key ranges to find and fix differences for data nobody has read."
+    ] },
+    { "type": "h", "text": "5. Failure detection and membership" },
+    { "type": "p", "text": "Nodes use **gossip** to share membership and health, with a phi-accrual or SWIM-style detector to mark nodes as suspect and then down. There is no central master. A new node joins by contacting a seed node, claims its ring positions and receives the data for those ranges from neighbours, while serving continues." },
+    { "type": "h", "text": "6. Storage engine on each node" },
+    { "type": "p", "text": "Each node uses an **LSM tree**: writes go to a commit log and an in-memory table, then are flushed to sorted files and compacted in the background, with **Bloom filters** to skip files that cannot hold a key. This suits the write-heavy, key-based workload." },
+    { "type": "h", "text": "7. What the design guarantees" },
+    { "type": "p", "text": "It favours **availability and latency** (an AP-leaning system, in PACELC terms PA/EL by default). Reads can be stale, concurrent writes can conflict, and there are no cross-key transactions. If an application needs strong consistency for some operations (such as a unique claim), use a different mechanism for them, for example a consensus-backed store, rather than stretching this one." }
+  ],
+  "example": [
+    { "type": "p", "text": "**Following one key through a failure**: `put(user:42, {...})` with N = 3, W = 2, R = 2." },
+    { "type": "steps", "items": [
+      "The client contacts node D (random). `hash(user:42)` lands on node B. The replicas are B, C and E, in three zones. D coordinates.",
+      "D sends the write to B, C and E. E is down. B and C acknowledge in 3 ms, so D replies to the client: success. Node F, next on the ring, stores the write for E as a **hint**.",
+      "Ten minutes later E returns. F delivers the hint, and E has the value.",
+      "A client then reads `user:42` through node A. A asks B, C and E, gets two replies quickly and returns the newest, and notices that E was stale from an earlier miss, so it sends a read repair.",
+      "If B and C had each accepted a different concurrent update during a partition, the read would return both as siblings, and the application would merge them (for example, union of cart items)."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Leaderless replication", "gain": "No single write point and high availability.", "cost": "Conflicts, stale reads and more complex repair." },
+    { "choice": "Higher W and R", "gain": "Stronger consistency and durability.", "cost": "Higher latency and lower availability." },
+    { "choice": "Vector clocks", "gain": "Detect concurrent updates precisely.", "cost": "Growing metadata and merge logic in applications." },
+    { "choice": "LSM storage", "gain": "Very high write throughput.", "cost": "Read amplification and compaction overhead." }
+  ],
+  "failures": [
+    { "scenario": "Node failure", "impact": "A share of keys has fewer live replicas.", "mitigation": "Hinted handoff, read repair, re-replication of data from survivors when a node is declared dead." },
+    { "scenario": "Network partition", "impact": "Both sides accept writes, and replicas diverge.", "mitigation": "Version vectors or CRDTs, and sibling resolution." },
+    { "scenario": "Hot key", "impact": "One key overloads its replicas.", "mitigation": "Client or edge caching, replication of hot keys and splitting counters." },
+    { "scenario": "Data centre outage", "impact": "A whole zone of replicas disappears.", "mitigation": "Place replicas in different zones and size capacity to survive the loss." }
+  ],
+  "realWorld": [
+    { "tech": "Amazon Dynamo and DynamoDB", "usage": "The original design and a managed evolution of it." },
+    { "tech": "Apache Cassandra and Riak", "usage": "Open-source Dynamo-style systems with tunable consistency." },
+    { "tech": "Redis Cluster, etcd and Bigtable", "usage": "Contrasting designs: hash slots, consensus-based, and range-partitioned with a single owner per tablet." }
+  ],
+  "interview": {
+    "expect": [
+      "Design a distributed key-value store.",
+      "How do you handle node failures and keep data available?",
+      "What consistency does it provide, and how can the user tune it?"
+    ],
+    "listenFor": [
+      "Consistent hashing with virtual nodes and replication across failure domains.",
+      "Quorum arithmetic and the roles of hinted handoff, read repair and anti-entropy.",
+      "Honest statement of guarantees and conflicts."
+    ]
+  },
+  "quiz": [
+    { "q": "With N = 3, which W and R values keep the quorum overlap property while tolerating one replica being down?", "choices": ["W = 1, R = 1","W = 1, R = 2","W = 3, R = 3","W = 2, R = 2"], "answer": 3, "why": "2 + 2 > 3 gives overlap, and each operation needs only two of three replicas, so one can be down." },
+    { "q": "What is hinted handoff?", "choices": ["A routing protocol","Another node holding a write for a down replica and delivering it when the replica returns","A way to delete keys","A client library"], "answer": 1, "why": "It keeps writes available during a failure and lets the replica catch up later." },
+    { "q": "Why use virtual nodes in the hash ring?", "choices": ["To increase latency","To avoid replication","To spread load evenly and make adding nodes move small, balanced shares of keys","To shorten keys"], "answer": 2, "why": "Many points per node smooth out random imbalances and let machines own load in proportion to capacity." },
+    { "q": "What do Merkle trees help with?", "choices": ["Efficiently finding differences between replicas to repair them","Encryption","Routing","Compression"], "answer": 0, "why": "Comparing hashes of key ranges lets nodes locate mismatches without transferring all the data." }
+  ],
+  "related": { "concepts": ["key-value store", "Dynamo", "consistent hashing"] },
+  "references": [
+    { "title": "DeCandia et al., Dynamo: Amazon's highly available key-value store (SOSP 2007)", "url": "https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf", "note": "the design this walkthrough follows", "checked": "2026-11-30" },
+    { "title": "Lakshman and Malik, Cassandra: a decentralized structured storage system", "url": "https://www.cs.cornell.edu/projects/ladis2009/papers/lakshman-ladis2009.pdf", "note": "Dynamo ideas with an LSM engine", "checked": "2026-11-30" },
+    { "title": "Amazon DynamoDB: Amazon DynamoDB, a scalable, predictably performant, and fully managed NoSQL database service (USENIX ATC 2022)", "url": "https://www.usenix.org/conference/atc22/presentation/vig", "note": "what changed in a managed evolution", "checked": "2026-11-30" }
+  ],
+  "video": null
+}

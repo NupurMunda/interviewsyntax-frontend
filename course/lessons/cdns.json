@@ -1,0 +1,100 @@
+{
+  "slug": "cdns",
+  "title": "Content delivery networks",
+  "module": "caching-and-cdns",
+  "level": "core",
+  "minutes": 12,
+  "written": "2026-11-29",
+  "summary": "Caches spread around the world that put content close to users, how they find and refresh it, and what they can and cannot cache.",
+  "prerequisites": ["caching", "dns"],
+  "objectives": [
+    "Explain how a CDN reduces latency and origin load.",
+    "Describe pull and push CDNs and the role of origin shielding.",
+    "Use Cache-Control, ETag and versioned URLs to control caching.",
+    "Know what to cache at the edge and what to keep private."
+  ],
+  "problem": [
+    { "type": "p", "text": "A server in one region is far from most of the world, and light in fibre needs about 100 ms to cross an ocean and back. No code optimisation removes that. A **content delivery network** places caches (points of presence, or PoPs) near users, so most requests are answered a few milliseconds away without ever reaching your servers." },
+    { "type": "p", "text": "That also protects the origin. A CDN absorbs most traffic, including spikes and some attacks, so the servers you run only see the requests the edge cannot answer." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 230, "alt": "Users in different regions connect to nearby edge caches. On a miss the edge asks a regional shield cache, which asks the origin server only if it also misses.", "caption": "Layers of caches: edge near the user, shield near the origin, origin last.",
+      "nodes": [
+        { "id": "u1", "label": "Users (EU)", "x": 10, "y": 20, "w": 110 },
+        { "id": "u2", "label": "Users (Asia)", "x": 10, "y": 140, "w": 110 },
+        { "id": "e1", "label": "Edge PoP", "x": 190, "y": 20, "w": 100 },
+        { "id": "e2", "label": "Edge PoP", "x": 190, "y": 140, "w": 100 },
+        { "id": "s", "label": "Shield", "sub": "regional cache", "x": 350, "y": 80, "w": 120, "kind": "accent" },
+        { "id": "o", "label": "Origin", "x": 530, "y": 80, "w": 100 }
+      ],
+      "edges": [ { "from": "u1", "to": "e1" }, { "from": "u2", "to": "e2" }, { "from": "e1", "to": "s", "label": "miss" }, { "from": "e2", "to": "s", "label": "miss" }, { "from": "s", "to": "o", "label": "miss" } ] },
+    { "type": "h", "text": "How requests reach the nearest edge" },
+    { "type": "p", "text": "The CDN steers each user to a nearby PoP using DNS (answering with the nearest PoP's address) or **anycast** (the same IP announced from many places, and the network routes to the closest). The edge also keeps warm, reused connections to the origin and terminates TLS close to the user, which saves handshake round trips even for content it cannot cache." },
+    { "type": "h", "text": "Pull and push" },
+    { "type": "list", "items": [
+      "**Pull (most common):** the edge fetches from the origin on the first miss and caches the response. Easy to set up, and the first user in each region pays the miss.",
+      "**Push:** you upload content to the CDN ahead of time. Good for large, known files such as software releases and video, at the cost of managing uploads.",
+      "**Origin shield:** a designated middle cache so that many edges missing at once make one request to the origin instead of one each."
+    ] },
+    { "type": "h", "text": "Controlling what is cached" },
+    { "type": "list", "items": [
+      "**Cache-Control** headers: `max-age` for browsers, `s-maxage` for shared caches such as CDNs, `public` or `private`, `no-store` for sensitive data, and `stale-while-revalidate`.",
+      "**Validation:** with `ETag` or `Last-Modified`, a cache can ask 'has it changed?' and receive a tiny 304 reply instead of the whole file.",
+      "**Versioned (fingerprinted) URLs:** name files by content hash (`app.3f9c1.js`) and cache them for a year. A change creates a new URL, so you never need to purge.",
+      "**Purge or invalidate:** for content that must change now, use the CDN's purge API, ideally by tag or key."
+    ] },
+    { "type": "callout", "tone": "warn", "text": "Never cache personalised or private responses in a shared cache unless the cache key includes the user, or you risk showing one user's data to another. Use `private` or `no-store`." }
+  ],
+  "example": [
+    { "type": "p", "text": "**A news site** serving articles, images and a logged-in 'recommended for you' panel to readers worldwide, with the origin in one region." },
+    { "type": "steps", "items": [
+      "Images and scripts use fingerprinted URLs with `Cache-Control: public, max-age=31536000, immutable`. After the first request they are served from the edge almost always.",
+      "Article HTML is cached for 60 seconds at the edge with `s-maxage=60` and `stale-while-revalidate=300`, so a breaking-news edit appears within a minute and the origin sees about one request per article per minute per shield, however many readers arrive.",
+      "The personalised panel is fetched separately by the page with `private, no-store`, so it is never shared.",
+      "On a major correction, the editor presses publish and the site calls the CDN purge API for that article's tag, and it is fresh everywhere in seconds.",
+      "Result: perhaps 98% of requests are answered at the edge, and the origin handles a fraction of the traffic."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Long edge TTLs", "gain": "High hit ratio and low origin load.", "cost": "Stale content unless you can purge or version." },
+    { "choice": "Origin shield", "gain": "Fewer origin requests during misses.", "cost": "An extra hop and a little more latency on a miss." },
+    { "choice": "Caching dynamic pages briefly", "gain": "Smooths huge spikes cheaply.", "cost": "Risk of staleness and of caching personalised data by mistake." },
+    { "choice": "Depending on a CDN", "gain": "Global performance and DDoS absorption.", "cost": "A dependency whose outage affects you, plus cost per byte served." }
+  ],
+  "failures": [
+    { "scenario": "Private data cached publicly", "impact": "One user's page is served to another, a serious privacy incident.", "mitigation": "Mark personalised responses private or no-store, and review cache keys and Vary headers." },
+    { "scenario": "Stale content after a fix", "impact": "A bad file stays at the edge long after the origin is corrected.", "mitigation": "Use versioned URLs, short TTLs for HTML and purge on publish." },
+    { "scenario": "CDN outage", "impact": "Large parts of the internet, including your site, can become unreachable together.", "mitigation": "Consider a multi-CDN setup for critical sites and a way to bypass the CDN." },
+    { "scenario": "Cache fragmentation", "impact": "Varying query strings or headers create many copies, so the hit ratio is low.", "mitigation": "Normalise cache keys, ignore irrelevant parameters and limit Vary." }
+  ],
+  "realWorld": [
+    { "tech": "Cloudflare, Fastly, Akamai and Amazon CloudFront", "usage": "Large CDNs with hundreds of PoPs, programmable edges and purge APIs." },
+    { "tech": "Netflix Open Connect", "usage": "Netflix places its own cache appliances inside ISPs to serve video from near the viewer." },
+    { "tech": "Static hosting platforms", "usage": "Services such as Netlify and Vercel put sites on a CDN by default, using fingerprinted assets." }
+  ],
+  "interview": {
+    "expect": [
+      "How would you serve static content globally with low latency?",
+      "How do you update content that is cached at the edge?",
+      "What should not be cached on a CDN?"
+    ],
+    "listenFor": [
+      "You mention versioned URLs and Cache-Control rather than only 'use a CDN'.",
+      "You consider personalised content and privacy.",
+      "You talk about origin load and shielding."
+    ]
+  },
+  "quiz": [
+    { "q": "Why use content-hashed file names for scripts and images?", "choices": ["They compress better","They avoid TLS","They load faster in all browsers","They can be cached for a very long time, and a change produces a new URL so no purge is needed"], "answer": 3, "why": "If the name changes whenever the content does, old copies are never wrong, so they can be cached essentially forever." },
+    { "q": "What does an origin shield do?", "choices": ["Encrypts traffic","Gives edges a single middle cache to ask first, so fewer requests reach the origin","Blocks users","Rewrites URLs"], "answer": 1, "why": "Many edges missing at once make one combined request to the origin via the shield, reducing origin load." },
+    { "q": "Which header value is appropriate for a page showing a user's account details?", "choices": ["public, max-age=86400","s-maxage=3600","private, no-store","immutable"], "answer": 2, "why": "Personalised content must not be stored in shared caches. no-store (and private) keep it out of them." },
+    { "q": "What does a 304 response mean?", "choices": ["The cached copy is still valid, so no body is sent","The file moved","The server is down","Access is denied"], "answer": 0, "why": "With a conditional request using ETag or Last-Modified, a 304 tells the cache its stored copy is current, saving bandwidth." }
+  ],
+  "related": { "concepts": ["CDN", "Cache-Control", "edge caching"] },
+  "references": [
+    { "title": "RFC 9111: HTTP Caching", "url": "https://www.rfc-editor.org/rfc/rfc9111", "note": "the caching rules", "checked": "2026-11-29" },
+    { "title": "MDN: HTTP caching", "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching", "note": "practical guide to Cache-Control", "checked": "2026-11-29" },
+    { "title": "Cloudflare Learning Center: What is a CDN?", "url": "https://www.cloudflare.com/learning/cdn/what-is-a-cdn/", "note": "an introduction", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

@@ -1,0 +1,115 @@
+{
+  "slug": "common-mistakes",
+  "title": "Common mistakes and how to practise",
+  "module": "interview-framework",
+  "level": "core",
+  "minutes": 12,
+  "written": "2026-11-30",
+  "summary": "The patterns that sink otherwise strong candidates, and a practice routine that fixes them.",
+  "prerequisites": ["interview-steps", "clarifying-requirements", "deep-dives"],
+  "objectives": [
+    "Recognise the most common interview mistakes in yourself.",
+    "Apply specific corrections for each.",
+    "Build a weekly practice routine using the practice questions.",
+    "Review your own answers against a checklist."
+  ],
+  "problem": [
+    { "type": "p", "text": "Most failed system design interviews are not failures of knowledge. They are failures of **habit**: jumping into solutions, going silent, hiding behind buzzwords, forgetting failure. These habits are fixable, but only if you notice them, and you cannot easily notice them while you are the one under pressure." },
+    { "type": "p", "text": "This lesson lists the patterns, so you can recognise them in practice sessions, and gives a routine for building better ones." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 210, "alt": "A practice loop: pick a question, answer it aloud with a timer, review against a checklist, study the gaps in the lessons, and repeat with a new question.", "caption": "Practise, review, study the gap, repeat.",
+      "nodes": [
+        { "id": "a", "label": "Pick a question", "x": 10, "y": 80, "w": 120 },
+        { "id": "b", "label": "Answer aloud", "sub": "timed, 40 min", "x": 160, "y": 80, "w": 130 },
+        { "id": "c", "label": "Review", "sub": "checklist", "x": 320, "y": 80, "w": 100, "kind": "accent" },
+        { "id": "d", "label": "Study the gap", "sub": "lessons", "x": 450, "y": 80, "w": 120 },
+        { "id": "e", "label": "Repeat", "x": 590, "y": 80, "w": 45 }
+      ],
+      "edges": [ { "from": "a", "to": "b" }, { "from": "b", "to": "c" }, { "from": "c", "to": "d" }, { "from": "d", "to": "e" } ] },
+    { "type": "h", "text": "The common mistakes, and the fix" },
+    { "type": "list", "items": [
+      "**Jumping to the solution.** You start drawing before asking anything. *Fix:* spend the first five minutes on requirements and write them down.",
+      "**No numbers.** You pick components with no reason. *Fix:* estimate load and storage, and cite them when choosing.",
+      "**Buzzword stacking.** 'Kafka, Redis, Cassandra, Kubernetes' with no explanation. *Fix:* for each component, say the problem, the alternative and the cost.",
+      "**Over-engineering.** Sharding and multi-region for 1,000 users. *Fix:* start simple, scale when a number demands it, and say so.",
+      "**Ignoring failure.** The design works only when everything is up. *Fix:* ask 'what if this is down, slow or duplicated?' for each component.",
+      "**Silence or monologue.** Long pauses, or talking without checking in. *Fix:* think aloud, and pause at stage boundaries to ask where to go next.",
+      "**Defensiveness.** Arguing with hints and objections. *Fix:* treat them as collaboration, and revise your design with a reason.",
+      "**Ignoring the data model.** Boxes everywhere but no idea what is stored or how it is accessed. *Fix:* sketch entities, keys and the main access patterns.",
+      "**No wrap-up.** The session just ends. *Fix:* summarise, name bottlenecks and what you would do next.",
+      "**Memorised designs.** Reciting an architecture that does not fit the question. *Fix:* reason from the requirements in front of you."
+    ] },
+    { "type": "h", "text": "A practice routine" },
+    { "type": "steps", "items": [
+      "**Pick one question** from the Practice list, ideally one linked from a lesson you just finished.",
+      "**Answer it aloud, alone or with a partner, with a 40 minute timer.** Use a whiteboard or paper. Record yourself if you can.",
+      "**Review** with the checklist below. Be honest, and note two specific improvements.",
+      "**Study the gap:** if you hesitated on replication, reread that lesson and attempt its quiz again.",
+      "**Repeat weekly,** alternating familiar and unfamiliar problems. After a few rounds, try a mock interview with another person."
+    ] },
+    { "type": "h", "text": "Self-review checklist" },
+    { "type": "list", "items": [
+      "Did I clarify requirements and state assumptions and non-goals?",
+      "Did I estimate scale and use it to make a decision?",
+      "Did I sketch an API and data model, with the main access pattern?",
+      "Did I draw a clear high-level design and walk through reads and writes?",
+      "Did I go deep on the hardest part, with options, a choice and a cost?",
+      "Did I discuss failure, monitoring and how it would evolve?",
+      "Did I manage time, and respond to hints?"
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**Reviewing a practice run** of 'Design a rate limiter'." },
+    { "type": "steps", "items": [
+      "**Observation:** I started by naming the token bucket algorithm within the first minute, without asking where the limiter runs or what it limits.",
+      "**Mistake:** jumping to the solution. I never clarified whether limits are per user, per IP or per API key, nor the scale.",
+      "**Fix next time:** ask who is limited and by what key, the request rate, whether a small overrun is acceptable, and whether the limit is global or per region. Write the answers down.",
+      "**Second observation:** I said 'use Redis' but not what happens if Redis is down. Fix: decide whether to fail open or closed, and say why.",
+      "**Study:** reread the Rate limiting and Retries lessons, and replay the rate limiting simulation to see what each algorithm allows at the window boundary.",
+      "**Re-attempt** the question a week later and compare."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Practising alone", "gain": "Flexible and always available.", "cost": "No external feedback, so record yourself." },
+    { "choice": "Mock interviews with a person", "gain": "Realistic feedback and pressure.", "cost": "Needs scheduling and a good partner." },
+    { "choice": "Reading more material", "gain": "Fills knowledge gaps.", "cost": "Does not train the skill of explaining under pressure." },
+    { "choice": "Many different problems", "gain": "Breadth and pattern recognition.", "cost": "Less depth per problem, so revisit some." }
+  ],
+  "failures": [
+    { "scenario": "Only reading, never speaking", "impact": "You understand the material but cannot explain it live.", "mitigation": "Answer aloud, timed, every week." },
+    { "scenario": "Reading solutions before attempting", "impact": "You recognise answers instead of generating them.", "mitigation": "Attempt first, then compare." },
+    { "scenario": "No review", "impact": "The same mistakes repeat.", "mitigation": "Use a checklist and write down two improvements after every session." },
+    { "scenario": "Practising only comfortable topics", "impact": "Gaps remain in areas you avoid.", "mitigation": "Choose questions touching the lessons you found hardest." }
+  ],
+  "realWorld": [
+    { "tech": "Mock interview platforms and peer groups", "usage": "Common ways to get live practice and feedback." },
+    { "tech": "Design reviews at work", "usage": "The same skills used daily, so presenting your own designs is excellent practice." },
+    { "tech": "Postmortem reading groups", "usage": "Build the instinct for failure modes." }
+  ],
+  "interview": {
+    "expect": [
+      "Tell me about a system you designed and what you would change.",
+      "Where did you make trade-offs in that design?",
+      "How do you approach a problem you have never seen?"
+    ],
+    "listenFor": [
+      "Honest reflection on mistakes and what was learned.",
+      "A structured approach to unfamiliar problems.",
+      "Evidence of deliberate practice."
+    ]
+  },
+  "quiz": [
+    { "q": "Which is the best first step when practising a question?", "choices": ["Read the full solution","Attempt it aloud with a timer before looking anything up","Memorise the diagram","Skip it"], "answer": 1, "why": "Generating an answer first reveals what you actually know, and makes the later comparison valuable." },
+    { "q": "Naming five technologies without saying what problem each solves is called:", "choices": ["Depth","Estimation","Buzzword stacking","Requirements gathering"], "answer": 2, "why": "Components should be justified by the problem they solve and the cost they bring." },
+    { "q": "What should you do if the interviewer hints that you missed something?", "choices": ["Treat it as a clue, and adapt the design with a reason","Argue","Ignore it","End the interview"], "answer": 0, "why": "Hints tell you what is being evaluated, and adapting is part of what is assessed." },
+    { "q": "What is the purpose of a self-review checklist?", "choices": ["To look busy","To score other people","To replace studying","To turn vague feelings about how it went into specific improvements"], "answer": 3, "why": "A checklist makes feedback concrete, so each practice session leads to targeted change." }
+  ],
+  "related": { "concepts": ["interview practice"] },
+  "references": [
+    { "title": "Ericsson, The role of deliberate practice in the acquisition of expert performance", "url": "https://psycnet.apa.org/record/1993-40718-001", "note": "why focused, reviewed practice works", "checked": "2026-11-30" },
+    { "title": "Google SRE Book: Postmortem culture", "url": "https://sre.google/sre-book/postmortem-culture/", "note": "learning from failure without blame", "checked": "2026-11-30" },
+    { "title": "Dunlosky et al., Improving students' learning with effective learning techniques", "url": "https://journals.sagepub.com/doi/10.1177/1529100612453266", "note": "practice testing and distributed practice", "checked": "2026-11-30" }
+  ],
+  "video": null
+}

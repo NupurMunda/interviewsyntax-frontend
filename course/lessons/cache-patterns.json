@@ -1,0 +1,95 @@
+{
+  "slug": "cache-patterns",
+  "title": "Cache patterns: aside, through, behind",
+  "module": "caching-and-cdns",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-29",
+  "summary": "Where the cache sits relative to the application and the database, and what each arrangement does to reads, writes and consistency.",
+  "prerequisites": ["caching"],
+  "objectives": [
+    "Describe cache-aside, read-through, write-through, write-around and write-back.",
+    "Say which patterns keep the cache and database consistent, and which risk data loss.",
+    "Choose a pattern for read-heavy, write-heavy and mixed workloads.",
+    "Handle the races and failures each pattern introduces."
+  ],
+  "problem": [
+    { "type": "p", "text": "Saying 'add a cache' is not a design. You must decide who loads the cache, who updates it when data changes, and what happens when the cache and the database disagree. Different answers give different trade-offs between speed, freshness and safety." },
+    { "type": "callout", "text": "A cache is a performance feature, not a source of truth. Whatever pattern you choose, the database must still be able to answer correctly when the cache is empty, stale or down." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 220, "alt": "In cache-aside the application checks the cache and on a miss reads the database and fills the cache. In write-through the application writes to the cache which writes to the database. In write-back the cache acknowledges first and writes to the database later.", "caption": "The same three boxes, wired differently.",
+      "nodes": [
+        { "id": "app", "label": "Application", "x": 10, "y": 80, "w": 130 },
+        { "id": "c", "label": "Cache", "x": 250, "y": 10, "w": 110, "kind": "accent" },
+        { "id": "db", "label": "Database", "x": 250, "y": 150, "w": 120 },
+        { "id": "x", "label": "Async flush", "sub": "write-back", "x": 470, "y": 80, "w": 130, "kind": "bad" }
+      ],
+      "edges": [ { "from": "app", "to": "c", "label": "1 read" }, { "from": "app", "to": "db", "label": "2 on miss" }, { "from": "c", "to": "x", "dashed": true }, { "from": "x", "to": "db", "dashed": true } ] },
+    { "type": "h", "text": "Reading" },
+    { "type": "list", "items": [
+      "**Cache-aside (lazy loading):** the application checks the cache; on a miss it reads the database and puts the result in the cache. The cache holds only what has been asked for. Most common, and the application controls everything.",
+      "**Read-through:** the application only talks to the cache, and the cache itself loads from the database on a miss. Cleaner code, but the cache layer must know how to load."
+    ] },
+    { "type": "h", "text": "Writing" },
+    { "type": "list", "items": [
+      "**Write-through:** a write goes to the cache and the database together, and is acknowledged after both. The cache is always fresh, but each write is slower, and data that is never read is cached anyway.",
+      "**Write-around:** write to the database and skip the cache. The cache gets the value on the next read. Good for data written once and rarely read, but the first read after a write is a miss and stale entries must be invalidated.",
+      "**Write-back (write-behind):** write to the cache, acknowledge, and flush to the database later, often in batches. Very fast writes and fewer database writes, but if the cache loses data before the flush, those writes are gone."
+    ] },
+    { "type": "h", "text": "Cache-aside in practice" },
+    { "type": "p", "text": "For updates, the usual advice is to **update the database, then delete the cache entry**, and let the next read repopulate. Deleting is safer than writing the new value, because two concurrent writers can otherwise leave the cache with the older value." },
+    { "type": "scene", "ref": "cache" }
+  ],
+  "example": [
+    { "type": "p", "text": "**Three features of one product, three patterns.**" },
+    { "type": "steps", "items": [
+      "**Product pages (read-heavy, tolerant of seconds of staleness):** cache-aside with a TTL. A price change updates the database and deletes the entry.",
+      "**Shopping cart (read and write often, must not lose writes):** write-through to a store that is durable, or simply use the database with a fast read path. Write-back is too risky for carts.",
+      "**Page-view counters (huge write volume, small loss tolerable):** write-back. Increment in memory, flush every few seconds, and accept losing a few seconds of counts after a crash.",
+      "**Uploaded reports (written once, read rarely):** write-around, so the cache is not filled with data nobody asks for."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Cache-aside", "gain": "Simple, resilient to cache failure (the app can still read the database), caches only what is used.", "cost": "A miss costs extra round trips, and stale data is possible between update and delete." },
+    { "choice": "Write-through", "gain": "Cache is always consistent with the database.", "cost": "Higher write latency, and unused data is cached." },
+    { "choice": "Write-around", "gain": "Avoids filling the cache with rarely read data.", "cost": "First read after a write is a miss." },
+    { "choice": "Write-back", "gain": "Fastest writes and batched database load.", "cost": "Data loss if the cache fails before flushing, and more complex recovery." }
+  ],
+  "failures": [
+    { "scenario": "Stale read race", "impact": "Reader A misses and reads the old row, a writer updates and deletes the cache entry, then A stores the old value. The cache is stale until its TTL.", "mitigation": "Use TTLs as a safety net, version values, or use short delayed double-deletes where staleness matters." },
+    { "scenario": "Cache outage in a read-through design", "impact": "If the cache is the only path to the data, reads fail or the database is flooded.", "mitigation": "Prefer cache-aside for resilience, or run the cache replicated, with fallbacks and load limits." },
+    { "scenario": "Write-back loss", "impact": "The cache node dies holding unflushed writes, and they are lost.", "mitigation": "Replicate the buffer, persist a write log, or use write-back only for data that can be lost." },
+    { "scenario": "Cache and database partially updated", "impact": "A write succeeds in one and fails in the other, leaving them inconsistent.", "mitigation": "Order operations deliberately, retry with idempotent updates, and let TTL repair drift." }
+  ],
+  "realWorld": [
+    { "tech": "Redis or Memcached with application code", "usage": "The classic cache-aside setup used by most web applications." },
+    { "tech": "Amazon DynamoDB Accelerator (DAX)", "usage": "A read-through and write-through cache in front of DynamoDB." },
+    { "tech": "CPU and storage caches", "usage": "Hardware and operating systems use write-back caching extensively, flushing dirty pages later." }
+  ],
+  "interview": {
+    "expect": [
+      "How do you keep the cache consistent with the database?",
+      "Would you use write-through or write-back here?",
+      "What happens if the cache goes down?"
+    ],
+    "listenFor": [
+      "You match the pattern to read and write ratio and tolerance for loss.",
+      "You describe update-then-invalidate and name the race.",
+      "You plan for cache failure."
+    ]
+  },
+  "quiz": [
+    { "q": "In cache-aside, what is the usual way to handle an update?", "choices": ["Write to the cache only", "Update the database, then delete the cache entry", "Delete the database row", "Restart the cache"], "answer": 1, "why": "Deleting the entry makes the next read repopulate with fresh data, and avoids concurrent writers leaving an old value in the cache." },
+    { "q": "Which pattern risks losing acknowledged writes if the cache node dies?", "choices": ["Write-through", "Write-around", "Write-back", "Cache-aside"], "answer": 2, "why": "Write-back acknowledges after writing to the cache and flushes later, so unflushed data is lost on failure." },
+    { "q": "Which fits data that is written once and rarely read?", "choices": ["Write-back", "Write-around", "Write-through", "Read-through"], "answer": 1, "why": "Write-around avoids filling the cache with entries nobody reads." },
+    { "q": "What is a drawback of write-through?", "choices": ["Stale cache", "Higher write latency, since both stores are written before acknowledging", "Data loss on crash", "No consistency"], "answer": 1, "why": "Each write must reach both the cache and the database, so writes are slower, but the cache is always consistent." }
+  ],
+  "related": { "concepts": ["cache-aside", "write-through", "write-back"] },
+  "references": [
+    { "title": "AWS: Caching strategies (ElastiCache)", "url": "https://docs.aws.amazon.com/AmazonElastiCache/latest/red-ug/Strategies.html", "note": "lazy loading and write-through", "checked": "2026-11-29" },
+    { "title": "Redis documentation: Client-side caching and patterns", "url": "https://redis.io/docs/latest/develop/use/client-side-caching/", "note": "invalidation with caches", "checked": "2026-11-29" },
+    { "title": "Facebook: Scaling Memcache at Facebook (NSDI 2013)", "url": "https://www.usenix.org/conference/nsdi13/technical-sessions/presentation/nishtala", "note": "cache-aside at very large scale", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

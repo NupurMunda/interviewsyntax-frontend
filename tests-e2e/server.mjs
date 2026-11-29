@@ -12,7 +12,7 @@ import privateHandler from '../netlify/functions/private.mjs';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const port = Number(process.argv[2] ?? 8801);
 const authOn = (process.argv[3] ?? 'on') === 'on';
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json' };
 
 process.env.API_BASE_URL = `http://127.0.0.1:${port}/__worker`;
 process.env.API_KEY = 'e2e-key';
@@ -39,10 +39,10 @@ const PUBLIC = {
 const world = {
   sessions: new Map(),   // token -> { ref, name, email }
   rows: new Map(),       // `${ref}|${key}` -> { value, rev, lastOp }
-  canDelete: false, meDelay: 0, meStatus: 0, dataStatus: 0, writeDelay: 0, deleted: [], calls: [], pageHits: [],
+  canDelete: false, meDelay: 0, meStatus: 0, dataStatus: 0, lessonsStatus: 0, writeDelay: 0, deleted: [], calls: [], pageHits: [],
   reauthFresh: false,
 };
-const reset = () => Object.assign(world, { sessions: new Map(), rows: new Map(), canDelete: false, meDelay: 0, meStatus: 0, dataStatus: 0, writeDelay: 0, deleted: [], calls: [], pageHits: [], reauthFresh: false });
+const reset = () => Object.assign(world, { sessions: new Map(), rows: new Map(), canDelete: false, meDelay: 0, meStatus: 0, dataStatus: 0, lessonsStatus: 0, writeDelay: 0, deleted: [], calls: [], pageHits: [], reauthFresh: false });
 
 const send = (res, status, body, headers = {}) => {
   res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
@@ -73,6 +73,10 @@ async function worker(req, res, path, body) {
   const mine = (kind) => [...world.rows].filter(([k]) => k.startsWith(`${session.ref}|${kind}:`)).map(([k, r]) => [k.split('|')[1], r]);
   if (path === '/v1/me/progress' && req.method === 'GET') {
     return send(res, 200, { data: { items: mine('p').map(([k, r]) => { const [, type, id] = k.split(':'); return { type, id: Number(id), status: r.value, rev: r.rev }; }) } });
+  }
+  if (path === '/v1/me/lessons' && req.method === 'GET') {
+    if (world.lessonsStatus) return send(res, world.lessonsStatus, { error: { code: 'unavailable' } });
+    return send(res, 200, { data: { items: mine('l').map(([k, r]) => ({ slug: k.split(':')[1], status: r.value, rev: r.rev })) } });
   }
   if (path === '/v1/me/companies' && req.method === 'GET') {
     return send(res, 200, { data: { items: mine('c').map(([k, r]) => ({ slug: k.split(':')[1], tracked: r.value, rev: r.rev })) } });
@@ -105,15 +109,15 @@ async function worker(req, res, path, body) {
     world.deleted.push(session.ref);
     return send(res, 200, { data: { state: 'complete', clearLocalData: true } }, { 'Set-Cookie': 'sid=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax' });
   }
-  const put = path === '/v1/me/progress' ? 'p' : path.startsWith('/v1/me/companies/') ? 'c' : null;
+  const put = path === '/v1/me/progress' ? 'p' : path.startsWith('/v1/me/companies/') ? 'c' : path.startsWith('/v1/me/lessons/') ? 'l' : null;
   if (put && req.method === 'PUT') {
     if (world.writeDelay) await new Promise((r) => setTimeout(r, world.writeDelay));
     const input = JSON.parse(body);
-    const key = put === 'p' ? `p:${input.type}:${input.id}` : `c:${path.split('/').pop()}`;
-    const value = put === 'p' ? input.status : input.tracked;
+    const key = put === 'p' ? `p:${input.type}:${input.id}` : `${put}:${path.split('/').pop()}`;
+    const value = put === 'c' ? input.tracked : input.status;
     const id = `${session.ref}|${key}`;
     const row = world.rows.get(id);
-    const shape = (r) => (put === 'p' ? { status: r?.value ?? null, rev: r?.rev ?? 0 } : { tracked: r?.value ?? false, rev: r?.rev ?? 0 });
+    const shape = (r) => (put === 'c' ? { tracked: r?.value ?? false, rev: r?.rev ?? 0 } : { status: r?.value ?? null, rev: r?.rev ?? 0 });
     if ((row && row.rev === input.baseRev) || (!row && input.baseRev === 0)) {
       world.rows.set(id, { value, rev: (row?.rev ?? 0) + 1, lastOp: input.opId });
       return send(res, 200, { data: shape(world.rows.get(id)) });
@@ -125,7 +129,7 @@ async function worker(req, res, path, body) {
 }
 
 // ---- the site --------------------------------------------------------------------------------------------------------
-const REWRITES = [[/^\/c\/.+/, '/company.html'], [/^\/prep\/.+/, '/prep.html'], [/^\/q\/.+/, '/question.html'], [/^\/sources$/, '/sources.html'], [/^\/privacy$/, '/privacy.html'], [/^\/dashboard$/, '/dashboard.html']];
+const REWRITES = [[/^\/c\/.+/, '/company.html'], [/^\/prep\/.+/, '/prep.html'], [/^\/learn\/.+/, '/learn.html'], [/^\/q\/.+/, '/question.html'], [/^\/sources$/, '/sources.html'], [/^\/privacy$/, '/privacy.html'], [/^\/dashboard$/, '/dashboard.html']];
 
 async function toRequest(req, url, body) {
   const headers = new Headers();
@@ -138,6 +142,11 @@ createServer(async (req, res) => {
   const path = url.pathname;
   try {
     if (path.startsWith('/__test/')) {
+      if (path === '/__test/login' && process.env.LOCAL_REVIEW_API) {
+        world.sessions.set('tok-ada-0001', { ref: 'ref-ada', name: 'Ada Lovelace', email: 'ada@example.com' });
+        res.writeHead(302, { Location: '/prep/system-design', 'Set-Cookie': 'sid=tok-ada-0001; Path=/; SameSite=Lax' });
+        return res.end();
+      }
       if (path === '/__test/reset') { reset(); return send(res, 200, {}); }
       if (path === '/__test/state') return send(res, 200, { rows: Object.fromEntries(world.rows), calls: world.calls, deleted: world.deleted, pageHits: world.pageHits });
       const input = JSON.parse((await readBody(req)) || '{}');
@@ -149,6 +158,14 @@ createServer(async (req, res) => {
       return send(res, 404, {});
     }
     if (path.startsWith('/__worker/')) return await worker(req, res, path.slice('/__worker'.length), await readBody(req));
+    // Local review only (scripts/dev-local-signed-in.mjs sets this): real public data instead of the fixtures, read-only.
+    if (path.startsWith('/api/v1/') && process.env.LOCAL_REVIEW_API) {
+      if (path === '/api/v1/ping') return send(res, 204);
+      const upstream = await fetch(new URL(path + url.search, process.env.LOCAL_REVIEW_API)).catch(() => null);
+      if (!upstream) return send(res, 502, { error: { code: 'upstream_unreachable' } });
+      res.writeHead(upstream.status, { 'Content-Type': upstream.headers.get('content-type') ?? 'application/json' });
+      return res.end(Buffer.from(await upstream.arrayBuffer()));
+    }
     if (path.startsWith('/api/v1/')) {
       const make = PUBLIC[path];
       return make ? send(res, 200, make(), { 'Cache-Control': 'public, max-age=300' }) : send(res, 404, { error: { code: 'not_found' } });

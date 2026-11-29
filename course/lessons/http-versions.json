@@ -1,0 +1,94 @@
+{
+  "slug": "http-versions",
+  "title": "HTTP/1.1, HTTP/2 and HTTP/3",
+  "module": "networking",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-29",
+  "summary": "How the web's protocol evolved to send many requests at once, and what each version changes for latency.",
+  "prerequisites": ["tcp-udp-tls"],
+  "objectives": [
+    "Explain how HTTP/1.1 handles many requests, and the head-of-line blocking it suffers.",
+    "Explain what HTTP/2 changes: multiplexing, header compression, one connection.",
+    "Explain what HTTP/3 changes by running on QUIC over UDP.",
+    "Know the practical effects on design: connection reuse, sharding domains, server push and caching."
+  ],
+  "problem": [
+    { "type": "p", "text": "A web page needs dozens or hundreds of resources. Each one is a request. With a protocol that handles one request at a time per connection, the page is slow however fast the network is, because requests wait for each other. Each version of HTTP tackles a different source of waiting." },
+    { "type": "p", "text": "The semantics stay the same across versions: methods (GET, POST), status codes, headers and bodies. What changes is how messages are framed and carried on the wire." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 230, "alt": "HTTP/1.1 sends requests one after another on each connection. HTTP/2 multiplexes many streams over one TCP connection. HTTP/3 multiplexes streams over QUIC on UDP so a lost packet blocks only one stream.", "caption": "Each version removes a bottleneck: first per-connection serialisation, then TCP-level blocking.",
+      "nodes": [
+        { "id": "h1", "label": "HTTP/1.1", "sub": "one request at a time per TCP connection", "x": 10, "y": 10, "w": 300, "h": 54 },
+        { "id": "h2", "label": "HTTP/2", "sub": "many streams, one TCP connection", "x": 10, "y": 90, "w": 300, "h": 54 },
+        { "id": "h3", "label": "HTTP/3", "sub": "many streams over QUIC (UDP)", "x": 10, "y": 170, "w": 300, "h": 54 },
+        { "id": "x", "label": "Blocking", "sub": "per connection", "x": 400, "y": 10, "w": 150, "h": 54, "kind": "bad" },
+        { "id": "y", "label": "Blocking", "sub": "when a TCP packet is lost", "x": 400, "y": 90, "w": 180, "h": 54, "kind": "bad" },
+        { "id": "z", "label": "Blocking", "sub": "only the affected stream", "x": 400, "y": 170, "w": 180, "h": 54, "kind": "ok" }
+      ],
+      "edges": [ { "from": "h1", "to": "x" }, { "from": "h2", "to": "y" }, { "from": "h3", "to": "z" } ] },
+    { "type": "h", "text": "HTTP/1.1" },
+    { "type": "p", "text": "Text-based. Connections persist (keep-alive), but a response must finish before the next on that connection can start (**head-of-line blocking** at the HTTP level). Browsers work around this by opening several connections per host, around six, which costs extra handshakes and congestion windows. Sites used to spread resources over multiple domains to get more connections." },
+    { "type": "h", "text": "HTTP/2" },
+    { "type": "list", "items": [
+      "**Binary framing and multiplexing:** many requests and responses interleave as streams on one connection, so one connection per host is enough.",
+      "**Header compression (HPACK):** repeated headers such as cookies are sent in a compact form.",
+      "**Stream priorities** let a client say what matters first. *Server push* existed but is rarely used and has been removed from major browsers.",
+      "**Remaining problem:** it still rides on TCP, so one lost packet stalls every stream on the connection until it is retransmitted."
+    ] },
+    { "type": "h", "text": "HTTP/3" },
+    { "type": "p", "text": "HTTP/3 runs over **QUIC**, a transport built on UDP that has streams, loss recovery and TLS 1.3 built in. A lost packet only blocks the stream it belongs to. Connection setup combines transport and crypto handshakes, so a new connection takes one round trip, and a resumed one can send data immediately (0-RTT, with replay caveats). Connections are identified by an ID rather than by address and port, so they survive a phone moving from Wi-Fi to mobile data." }
+  ],
+  "example": [
+    { "type": "p", "text": "**A page with 60 resources on a mobile network with 100 ms round trip and 1% packet loss.**" },
+    { "type": "steps", "items": [
+      "**HTTP/1.1:** six connections, each paying handshakes, with at most six requests in flight. The browser fetches in waves of six, so the page takes several round trips just to ask for everything.",
+      "**HTTP/2:** one connection, all 60 requests sent at once and responses interleaved. Far fewer round trips. With loss, a dropped packet pauses every stream briefly.",
+      "**HTTP/3:** same multiplexing, but a lost packet pauses only its own stream, so on lossy mobile links it often loads faster, and a switch of network does not reset the connection.",
+      "**Design consequence:** domain sharding, sprite sheets and concatenating files, which helped HTTP/1.1, are unnecessary or harmful under HTTP/2 and HTTP/3. Many small cacheable files work well."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "HTTP/1.1", "gain": "Simple, universally supported and easy to debug in text.", "cost": "Head-of-line blocking and many connections." },
+    { "choice": "HTTP/2", "gain": "Multiplexing and compressed headers over a single connection.", "cost": "TCP-level head-of-line blocking, and one connection means one congestion window." },
+    { "choice": "HTTP/3 (QUIC)", "gain": "No TCP head-of-line blocking, faster setup and connection migration.", "cost": "UDP can be blocked or throttled on some networks, so clients fall back, and it uses more CPU in user space." },
+    { "choice": "0-RTT resumption", "gain": "Data on the first flight for returning clients.", "cost": "Early data can be replayed, so only safe, idempotent requests should use it." }
+  ],
+  "failures": [
+    { "scenario": "UDP blocked by a firewall", "impact": "HTTP/3 connections cannot be established.", "mitigation": "Clients fall back to HTTP/2 over TCP. Servers advertise HTTP/3 in addition to, not instead of, HTTP/2." },
+    { "scenario": "Packet loss on HTTP/2", "impact": "All streams on a connection stall while one lost packet is retransmitted.", "mitigation": "Prefer HTTP/3 on lossy networks, and keep responses small." },
+    { "scenario": "Proxies that downgrade", "impact": "An intermediary speaks HTTP/1.1 to your server, so benefits are lost.", "mitigation": "Terminate at a proxy that supports modern versions and keep connections to the origin persistent." },
+    { "scenario": "Replay of 0-RTT data", "impact": "An attacker re-sends an early request, such as a payment, and it is processed twice.", "mitigation": "Allow 0-RTT only for idempotent requests, and use idempotency keys." }
+  ],
+  "realWorld": [
+    { "tech": "Browsers and CDNs", "usage": "Major browsers and CDNs support HTTP/2 and HTTP/3 and negotiate the best version automatically." },
+    { "tech": "gRPC", "usage": "Built on HTTP/2, using multiplexed streams for efficient calls and streaming." },
+    { "tech": "NGINX, Envoy, HAProxy", "usage": "Common servers and proxies that terminate HTTP/2 (and HTTP/3 in recent versions) in front of simpler backends." }
+  ],
+  "interview": {
+    "expect": [
+      "What is head-of-line blocking, and how do HTTP/2 and HTTP/3 address it?",
+      "Why is HTTP/3 built on UDP?",
+      "How would you reduce the number of round trips needed to load a page?"
+    ],
+    "listenFor": [
+      "You distinguish blocking at the HTTP level from blocking at the TCP level.",
+      "You say that the semantics are the same and the transport and framing are what change.",
+      "You know that older optimisations may now be unnecessary."
+    ]
+  },
+  "quiz": [
+    { "q": "What problem does HTTP/2 multiplexing solve compared with HTTP/1.1?", "choices": ["DNS latency","Encryption","One response blocking the next on a connection, so many requests needed many connections","Caching"], "answer": 2, "why": "HTTP/2 interleaves many streams over one connection, so a slow response no longer holds up the others at the HTTP level." },
+    { "q": "What remaining problem does HTTP/3 fix?", "choices": ["A single lost TCP packet stalling every stream on the connection","Large headers","Slow DNS","Cookie size"], "answer": 0, "why": "QUIC does loss recovery per stream, so a lost packet blocks only the stream it belongs to. HTTP/2 over TCP stalls all of them." },
+    { "q": "Which request is safest to send as 0-RTT early data?", "choices": ["A database delete","A payment","A password change","A GET for a public image"], "answer": 3, "why": "Early data can be replayed by an attacker, so only safe, idempotent requests such as a plain GET should use it." },
+    { "q": "Why is concatenating many files into one bundle less important under HTTP/2?", "choices": ["Bundles are forbidden","Many small requests share one connection cheaply, and small files cache better","Browsers cannot read bundles","It breaks TLS"], "answer": 1, "why": "Multiplexing removes most of the per-request cost that bundling avoided, and small files can be cached and invalidated individually." }
+  ],
+  "related": { "concepts": ["HTTP/2", "HTTP/3", "QUIC"] },
+  "references": [
+    { "title": "RFC 9113: HTTP/2", "url": "https://www.rfc-editor.org/rfc/rfc9113", "note": "framing, streams and HPACK", "checked": "2026-11-29" },
+    { "title": "RFC 9114: HTTP/3", "url": "https://www.rfc-editor.org/rfc/rfc9114", "note": "HTTP over QUIC", "checked": "2026-11-29" },
+    { "title": "RFC 9000: QUIC", "url": "https://www.rfc-editor.org/rfc/rfc9000", "note": "the transport underneath HTTP/3", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

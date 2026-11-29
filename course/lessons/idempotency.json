@@ -1,0 +1,109 @@
+{
+  "slug": "idempotency",
+  "title": "Designing idempotent operations",
+  "module": "reliability",
+  "level": "core",
+  "minutes": 12,
+  "written": "2026-11-29",
+  "summary": "How to make an operation safe to run more than once, across APIs, workers and event handlers, and how to test it.",
+  "prerequisites": ["retries-and-backoff", "pagination-and-idempotency-keys"],
+  "objectives": [
+    "Define idempotency and classify operations as naturally idempotent or not.",
+    "Choose a technique: natural idempotency, unique keys, conditional writes or state machines.",
+    "Apply idempotency to API handlers, queue consumers and scheduled jobs.",
+    "Test for it by replaying and interleaving requests."
+  ],
+  "problem": [
+    { "type": "p", "text": "Because networks lose replies and brokers redeliver, every operation that matters will sometimes run more than once. Making that harmless is called **idempotency**: applying an operation several times has the same effect as applying it once. It is the single most useful property for building reliable distributed systems, because it lets you retry freely." },
+    { "type": "p", "text": "Earlier lessons showed idempotency keys at the API edge and deduplication in consumers. This lesson collects the general techniques, so you can apply them anywhere." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 190, "alt": "The same request is delivered twice. The first run changes the state. The second finds that the work is already done and returns the same result without changing anything.", "caption": "Run it once or five times: the final state and the answer are the same.",
+      "nodes": [
+        { "id": "r1", "label": "Request", "sub": "run 1", "x": 10, "y": 20, "w": 110 },
+        { "id": "r2", "label": "Request", "sub": "run 2 (duplicate)", "x": 10, "y": 120, "w": 140 },
+        { "id": "h", "label": "Handler", "sub": "checks if already done", "x": 230, "y": 70, "w": 170, "kind": "accent" },
+        { "id": "s", "label": "State", "sub": "changed once", "x": 490, "y": 70, "w": 130, "kind": "ok" }
+      ],
+      "edges": [ { "from": "r1", "to": "h" }, { "from": "r2", "to": "h" }, { "from": "h", "to": "s" } ] },
+    { "type": "h", "text": "Naturally idempotent versus not" },
+    { "type": "list", "items": [
+      "**Idempotent:** `PUT /users/7 {name: 'Ana'}`, `DELETE /orders/9`, 'set status to shipped', 'add this element to a set'.",
+      "**Not idempotent:** `POST /orders` (creates another), 'add 10 to balance', 'append to a list', 'send an email'."
+    ] },
+    { "type": "h", "text": "Techniques" },
+    { "type": "list", "items": [
+      "**Redesign to be naturally idempotent:** 'set balance to 90' with a version check instead of 'subtract 10'. Use PUT with a client-chosen id instead of POST.",
+      "**Unique operation key:** the caller supplies a key. The server records it under a **unique constraint** along with the result, in the same transaction as the effect. A repeat returns the stored result.",
+      "**Conditional writes / compare-and-set:** `UPDATE ... WHERE state = 'pending'`. The second run matches zero rows and does nothing.",
+      "**State machines:** model the entity with states and legal transitions (`pending → paid → shipped`). A repeated 'mark paid' on a paid order is a no-op, and an illegal transition is rejected.",
+      "**Deterministic ids:** derive the id of the thing you create from the request (for example a hash of user id and cart id), so a retry creates the same record, and a unique index rejects the duplicate."
+    ] },
+    { "type": "h", "text": "Where to apply it" },
+    { "type": "list", "items": [
+      "**API handlers:** idempotency keys for POST requests.",
+      "**Queue consumers and event handlers:** use the message id or business key, assuming at-least-once delivery.",
+      "**Scheduled jobs:** a job that runs twice (after a crash or overlap) should not double-send or double-charge. Record progress per item.",
+      "**Calls to third parties:** pass their idempotency key where supported, and reconcile by querying if not."
+    ] },
+    { "type": "h", "text": "Details that matter" },
+    { "type": "list", "items": [
+      "**Return the same response** for a repeat (the original status and body), so clients cannot tell a replay.",
+      "**Concurrent duplicates:** the unique insert must be atomic, so only one request does the work, and the other waits or gets a conflict.",
+      "**Retention:** keep keys longer than any retry window, then expire them.",
+      "**Scope:** a key is unique per client or per operation type, and it should include a hash of the request to detect misuse."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**A refund endpoint** called by a support tool that retries on timeout." },
+    { "type": "steps", "items": [
+      "Naive: `POST /refunds {orderId, amount}` creates a refund each time. A retry after a timeout refunds twice.",
+      "Fix with a state machine: the order has state `paid → refunded`. The handler runs `UPDATE orders SET state='refunded' WHERE id=? AND state='paid'`. If it affects one row, it issues the refund. If zero rows, the refund was already made, so it returns the existing refund.",
+      "Fix with a deterministic id: the refund id is `refund-{orderId}`, with a unique index. A second insert fails, and the handler fetches and returns the first.",
+      "The payment provider call receives the same id as its idempotency key, so the money moves once even if our service crashes between calling it and saving the result.",
+      "Test: replay the same request ten times and run two in parallel. Exactly one refund exists, and all responses agree."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Naturally idempotent design", "gain": "No extra storage or machinery.", "cost": "Not always possible, such as for counters and sends." },
+    { "choice": "Key storage", "gain": "Works for any operation.", "cost": "A table, a lookup per write and expiry management." },
+    { "choice": "State machines", "gain": "Make invalid and repeated actions explicit.", "cost": "Need careful modelling of states and transitions." },
+    { "choice": "Long key retention", "gain": "Safe against late retries.", "cost": "Storage growth." }
+  ],
+  "failures": [
+    { "scenario": "Effect and key not atomic", "impact": "A crash leaves the key saved without the effect (lost operation) or the reverse (duplicates).", "mitigation": "Commit both in one transaction, or make the effect itself conditional." },
+    { "scenario": "Race between duplicates", "impact": "Both see 'not done' and both act.", "mitigation": "Unique constraint or row lock so only one proceeds." },
+    { "scenario": "Non-idempotent side effects", "impact": "Emails and webhooks are sent on every replay.", "mitigation": "Record 'sent' per message id, or use an outbox with deduplication." },
+    { "scenario": "Different response on replay", "impact": "The client sees an error the second time and assumes failure.", "mitigation": "Return the original result for a replay." }
+  ],
+  "realWorld": [
+    { "tech": "Stripe, PayPal and Adyen APIs", "usage": "Accept idempotency keys for payment-creating requests." },
+    { "tech": "HTTP PUT and DELETE", "usage": "Defined as idempotent, which lets proxies and clients retry them." },
+    { "tech": "AWS Lambda and event sources", "usage": "At-least-once invocation means handlers are expected to be idempotent." }
+  ],
+  "interview": {
+    "expect": [
+      "How do you make this endpoint idempotent?",
+      "What if the same message is processed twice?",
+      "How would you test that a handler is idempotent?"
+    ],
+    "listenFor": [
+      "You choose a technique to suit the operation and explain atomicity with the effect.",
+      "You handle concurrent duplicates.",
+      "You mention replay testing."
+    ]
+  },
+  "quiz": [
+    { "q": "Which operation is idempotent?", "choices": ["Set the order status to 'shipped'","balance = balance - 10","Append a log line","Send an email"], "answer": 0, "why": "Setting a value to a fixed result has the same final state however many times it runs." },
+    { "q": "How does `UPDATE orders SET state='refunded' WHERE id=? AND state='paid'` help?", "choices": ["It speeds up queries","It locks the table forever","It deletes orders","A repeat matches no rows, so the refund is not issued twice"], "answer": 3, "why": "A conditional state transition only succeeds once, so the second run is a no-op." },
+    { "q": "What must a duplicate request return?", "choices": ["An error","The same result as the original","Nothing","A new id"], "answer": 1, "why": "Returning the original response lets a client that missed the first reply proceed as if it saw it." },
+    { "q": "How would you test an idempotent handler?", "choices": ["Run it once","Read the code","Replay the same request several times and in parallel, and check state and responses","Check logs only"], "answer": 2, "why": "Duplicates and races are the cases that break idempotency, so tests should create them deliberately." }
+  ],
+  "related": { "concepts": ["idempotency", "deduplication"] },
+  "references": [
+    { "title": "RFC 9110: HTTP Semantics, idempotent methods", "url": "https://www.rfc-editor.org/rfc/rfc9110#name-idempotent-methods", "note": "which methods are idempotent", "checked": "2026-11-29" },
+    { "title": "Stripe: Designing robust and predictable APIs with idempotency", "url": "https://stripe.com/blog/idempotency", "note": "the rationale and design", "checked": "2026-11-29" },
+    { "title": "AWS Lambda: Making handlers idempotent", "url": "https://docs.aws.amazon.com/lambda/latest/dg/with-sqs.html", "note": "at-least-once event processing", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

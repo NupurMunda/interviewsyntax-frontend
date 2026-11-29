@@ -19,6 +19,16 @@
   status = 200
 
 [[redirects]]
+  from = "/learn/*"
+  to = "/learn.html"
+  status = 200
+
+[[redirects]]
+  from = "/learn"
+  to = "/prep/system-design"
+  status = 301
+
+[[redirects]]
   from = "/q/*"
   to = "/question.html"
   status = 200
@@ -156,6 +166,11 @@
 
 [[headers]]
   for = "/img/*"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"
+
+[[headers]]
+  for = "/course/*"
   [headers.values]
     Cache-Control = "public, max-age=0, must-revalidate"
 

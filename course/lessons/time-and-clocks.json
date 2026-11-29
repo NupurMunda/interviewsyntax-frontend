@@ -1,0 +1,97 @@
+{
+  "slug": "time-and-clocks",
+  "title": "Time, clocks and ordering",
+  "module": "distributed-systems",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-29",
+  "summary": "Why you cannot trust timestamps across machines, and how logical clocks give a usable notion of 'before'.",
+  "prerequisites": ["partial-failure"],
+  "objectives": [
+    "Explain clock drift and skew, and why wall-clock time is unreliable for ordering events.",
+    "Describe Lamport clocks and vector clocks and what each can and cannot tell you.",
+    "Explain why last-write-wins with timestamps can lose data.",
+    "Describe how some systems bound clock uncertainty, such as Spanner's TrueTime."
+  ],
+  "problem": [
+    { "type": "p", "text": "Many designs need to know the order of events: which write came last, which message came first. The obvious tool is a timestamp. But every machine has its own clock, which drifts, gets corrected in jumps, and differs from every other machine by milliseconds or more. Two events with timestamps 5 ms apart on different machines may have happened in either order." },
+    { "type": "p", "text": "So distributed systems separate two ideas: **physical time** (what a clock says) and **causality** (which event could have influenced which). For ordering, causality is what you can rely on." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 210, "alt": "Two machines with clocks that disagree by 30 milliseconds. A write on machine A at its time 100 is followed in real time by a write on machine B at its time 90, so a last-write-wins rule using timestamps keeps the earlier write.", "caption": "Clock skew can make a later write look earlier, and last-write-wins then keeps the wrong one.",
+      "nodes": [
+        { "id": "a", "label": "Machine A", "sub": "clock fast: writes at t=100", "x": 10, "y": 30, "w": 220, "h": 54 },
+        { "id": "b", "label": "Machine B", "sub": "clock slow: writes at t=90", "x": 10, "y": 130, "w": 220, "h": 54 },
+        { "id": "r", "label": "Last-write-wins", "sub": "keeps t=100 (the older write)", "x": 380, "y": 80, "w": 230, "h": 54, "kind": "bad" }
+      ],
+      "edges": [ { "from": "a", "to": "r" }, { "from": "b", "to": "r" } ] },
+    { "type": "h", "text": "Why clocks disagree" },
+    { "type": "list", "items": [
+      "**Drift:** crystal oscillators run slightly fast or slow, by tens of microseconds per second or more.",
+      "**Synchronisation:** NTP corrects clocks over the network, with accuracy of milliseconds on the internet and better inside a data centre. Corrections can step the clock **backwards**.",
+      "**Leap seconds** and virtualisation pauses add further surprises.",
+      "Use a **monotonic clock** for measuring durations on one machine, and never subtract wall-clock timestamps for timeouts."
+    ] },
+    { "type": "h", "text": "Happens-before" },
+    { "type": "p", "text": "Event A **happened before** B if A and B are on the same node with A earlier, or A is the sending of a message and B its receipt, or there is a chain of such steps. If neither happened before the other they are **concurrent**: no causal path connects them, so no clock could say which is 'first' in any meaningful way." },
+    { "type": "h", "text": "Logical clocks" },
+    { "type": "list", "items": [
+      "**Lamport clock:** each node keeps a counter. Increment it on every event. Attach it to messages. On receiving, set your counter to `max(yours, received) + 1`. If A happened before B then `L(A) < L(B)`. The reverse is not true, so you cannot detect concurrency from it, but it gives a consistent total order (break ties by node id).",
+      "**Vector clock:** each node keeps a counter **per node**. Comparing two vectors tells you whether one event happened before the other or whether they are concurrent. Used to detect conflicting concurrent writes. The cost is a vector that grows with the number of nodes."
+    ] },
+    { "type": "h", "text": "Bounding uncertainty" },
+    { "type": "p", "text": "Google's Spanner uses GPS receivers and atomic clocks to give each timestamp an interval of uncertainty (TrueTime), commonly a few milliseconds. A transaction then **waits out** the uncertainty before committing, so timestamps reflect real order. It trades a small delay for ordering you can trust. Without such hardware, avoid designs that depend on tight clock agreement." }
+  ],
+  "example": [
+    { "type": "p", "text": "**A shopping cart replicated across two data centres**, where a user edits it from a phone and a laptop at about the same time." },
+    { "type": "steps", "items": [
+      "The phone adds a book; the laptop removes a pen. The two edits reach different replicas with timestamps 12:00:00.040 and 12:00:00.010, but the laptop's clock runs 50 ms slow.",
+      "With last-write-wins on timestamps, the replica keeps whichever timestamp is larger and silently drops the other edit. The user loses a change.",
+      "With vector clocks, each replica tags the cart with `{phone:1}` and `{laptop:1}`. Neither dominates, so the system detects **concurrent** edits and keeps both versions as siblings.",
+      "The application merges them (union of additions, apply removals), producing a cart with the book and without the pen. Nothing is lost.",
+      "Dynamo-style stores use this approach, and CRDTs (a later lesson) automate the merge for suitable data."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Wall-clock timestamps", "gain": "Simple and human-readable.", "cost": "Skew can misorder events, and last-write-wins can lose data." },
+    { "choice": "Lamport clocks", "gain": "Small, and a consistent total order.", "cost": "Cannot detect concurrency." },
+    { "choice": "Vector clocks", "gain": "Detect concurrent updates precisely.", "cost": "Size grows with the number of writers, and conflicts need resolving." },
+    { "choice": "Bounded-uncertainty clocks", "gain": "Real-time ordering for transactions.", "cost": "Specialised hardware and commit-wait latency." }
+  ],
+  "failures": [
+    { "scenario": "Clock steps backwards", "impact": "Timestamps go back, so generated ids collide or ordering breaks, and timers misfire.", "mitigation": "Use monotonic clocks for durations, and logical or hybrid clocks for ordering." },
+    { "scenario": "Last-write-wins data loss", "impact": "A write with a skewed timestamp overwrites a more recent one.", "mitigation": "Use version vectors or CRDTs, or serialise writes through one leader." },
+    { "scenario": "Lease expiry assumed on skewed clocks", "impact": "Two nodes both believe they hold a lease, because their clocks disagree about when it expires.", "mitigation": "Use fencing tokens that increase with each grant, so stale holders are rejected." },
+    { "scenario": "Distributed ids sorted by time", "impact": "Ids generated on different machines are not truly ordered by creation.", "mitigation": "Treat time-ordered ids as roughly sorted only, and never as a guarantee." }
+  ],
+  "realWorld": [
+    { "tech": "Google Spanner TrueTime", "usage": "Exposes a clock with an uncertainty interval, and commit-wait to make timestamps match real order." },
+    { "tech": "Dynamo-style systems and Riak", "usage": "Used version vectors (vector clocks) to detect concurrent writes." },
+    { "tech": "Hybrid logical clocks in CockroachDB and others", "usage": "Combine physical time with a logical counter to get timestamps close to real time that still respect causality." }
+  ],
+  "interview": {
+    "expect": [
+      "Why can't we just use timestamps to order events across servers?",
+      "How would you detect conflicting concurrent writes?",
+      "What are the risks of last-write-wins?"
+    ],
+    "listenFor": [
+      "You mention skew and drift, and the difference between wall and monotonic clocks.",
+      "You distinguish happened-before from concurrent.",
+      "You know that last-write-wins can silently drop data."
+    ]
+  },
+  "quiz": [
+    { "q": "Two machines' clocks differ by 40 ms. Event X on machine A has timestamp 10:00:00.020 and event Y on machine B has 10:00:00.050. What can you say?", "choices": ["X definitely happened first", "Y definitely happened first", "You cannot tell the real order from these timestamps alone", "They were simultaneous"], "answer": 2, "why": "The 30 ms difference is smaller than the 40 ms clock disagreement, so the true order could be either." },
+    { "q": "What can a vector clock do that a Lamport clock cannot?", "choices": ["Run faster", "Tell whether two events are concurrent", "Replace NTP", "Remove the need for networks"], "answer": 1, "why": "Comparing vector clocks shows when neither event happened before the other, which reveals conflicts. Lamport timestamps only give a consistent order." },
+    { "q": "Which clock should you use to measure how long an operation took on one machine?", "choices": ["Wall-clock time", "A monotonic clock", "NTP time", "A vector clock"], "answer": 1, "why": "Wall clocks can jump or step backwards when corrected. A monotonic clock only moves forward, which is what durations need." },
+    { "q": "What is the danger of last-write-wins using timestamps?", "choices": ["It is slow", "Skewed clocks can make a newer write lose to an older one, silently dropping data", "It needs three replicas", "It cannot be replicated"], "answer": 1, "why": "The write with the larger timestamp wins even if it happened earlier in real time, and the other write is discarded." }
+  ],
+  "related": { "concepts": ["logical clocks", "vector clocks", "clock skew"] },
+  "references": [
+    { "title": "Lamport, Time, clocks, and the ordering of events in a distributed system (1978)", "url": "https://lamport.azurewebsites.net/pubs/time-clocks.pdf", "note": "the foundational paper", "checked": "2026-11-29" },
+    { "title": "Corbett et al., Spanner (OSDI 2012)", "url": "https://research.google/pubs/spanner-googles-globally-distributed-database/", "note": "TrueTime and commit wait", "checked": "2026-11-29" },
+    { "title": "Kulkarni et al., Logical physical clocks (hybrid logical clocks)", "url": "https://cse.buffalo.edu/tech-reports/2014-04.pdf", "note": "combining physical and logical time", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

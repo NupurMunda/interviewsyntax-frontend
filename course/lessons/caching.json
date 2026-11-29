@@ -1,0 +1,133 @@
+{
+  "slug": "caching",
+  "title": "Caching",
+  "module": "caching-and-cdns",
+  "level": "core",
+  "minutes": 20,
+  "written": "2026-11-29",
+  "summary": "Keep a copy of expensive-to-get data somewhere cheaper to read, and accept that the copy can be out of date.",
+  "prerequisites": ["latency-and-throughput", "request-lifecycle"],
+  "objectives": [
+    "Explain why caching works, and work out how the hit ratio changes average latency and database load.",
+    "Trace the cache-aside read path and the write options: invalidate, write-through and write-behind.",
+    "Choose an eviction policy and a TTL, and say what each one costs.",
+    "Name the main ways a cache fails (stampede, stale data, cold start, hot key, penetration) and how to contain each."
+  ],
+  "problem": [
+    { "type": "p", "text": "Reading from a database costs a network round trip, query planning and memory or disk access. It is slow compared with reading from memory, and it is the part of a system that is hardest to scale out. Yet most traffic is repetitive: a small share of items (the home page, a popular product, today's exchange rates) receives most of the reads. Doing identical work thousands of times is waste." },
+    { "type": "p", "text": "A **cache** keeps recent or popular results in a faster place, usually memory and usually close to the caller. A request that finds its answer there is a **hit** and skips the slow path. One that does not is a **miss**: it pays for the slow path once and leaves a copy for the next caller." },
+    { "type": "list", "items": [
+      "**Skewed access.** A few keys get most of the traffic, so a small cache can serve a large share of reads.",
+      "**Locality.** Data that was just read is likely to be read again soon.",
+      "**Cost gap.** An in-memory lookup over the network typically takes around a millisecond or less; a database query often takes several milliseconds or much more, depending on the query and the load."
+    ] },
+    { "type": "callout", "text": "The price of a cache is that a copy can be wrong. Every caching decision trades speed and reduced load against how stale an answer the product can tolerate." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 250, "alt": "A client calls an application server. The application server asks the cache first, and only reads the database when the cache has no answer.", "caption": "Cache-aside: the application owns the logic. The cache is an optimisation beside the database, not in front of it.",
+      "nodes": [
+        { "id": "client", "label": "Client", "x": 10, "y": 100, "w": 110 },
+        { "id": "app", "label": "Application", "sub": "server", "x": 200, "y": 100, "w": 130 },
+        { "id": "cache", "label": "Cache", "sub": "Redis or Memcached", "x": 440, "y": 20, "w": 170, "h": 50, "kind": "accent" },
+        { "id": "db", "label": "Database", "sub": "source of truth", "x": 440, "y": 180, "w": 170, "h": 50 }
+      ],
+      "edges": [
+        { "from": "client", "to": "app", "label": "request" },
+        { "from": "app", "to": "cache", "label": "1. GET key" },
+        { "from": "app", "to": "db", "label": "2. on a miss", "dashed": true }
+      ] },
+    { "type": "h", "text": "The read path (cache-aside)" },
+    { "type": "steps", "items": [
+      "The application asks the cache for the key.",
+      "**Hit:** the value is there and still fresh. Return it. The database is never touched.",
+      "**Miss:** the key is absent, or its time to live (TTL) has run out. Read the database.",
+      "Store the result in the cache with a TTL, then return it. The next caller gets a hit."
+    ] },
+    { "type": "p", "text": "Average latency follows directly from the hit ratio *h*: `average = h × cache time + (1 − h) × (cache time + database time)`. A miss pays for both lookups. Database load falls in proportion to the misses: at a 90% hit ratio the database sees one request in ten." },
+    { "type": "h", "text": "Writes: keeping the copy honest" },
+    { "type": "list", "items": [
+      "**Invalidate on write.** Update the database, then delete the cached key. The next read reloads the fresh value. This is the usual default. Deleting is safer than overwriting, because two concurrent writers can leave the older value in the cache.",
+      "**Write-through.** Write to the cache and the database together. Reads of written keys are always warm, but every write pays for both and the cache fills with data nobody reads.",
+      "**Write-behind (write-back).** Acknowledge the write from the cache and flush to the database later. Writes are very fast and can be batched, but data is lost if the cache node fails before the flush.",
+      "**TTL as a safety net.** Whatever else you do, a TTL puts an upper bound on how long a wrong value can survive."
+    ] },
+    { "type": "h", "text": "Eviction: what to drop when the cache is full" },
+    { "type": "list", "items": [
+      "**LRU (least recently used)** drops the entry that has gone untouched the longest. Cheap and good when recent data is the likely-needed data.",
+      "**LFU (least frequently used)** drops the entry used least often. It keeps long-term favourites, but it is slow to forget what used to be popular unless counts decay.",
+      "**FIFO and random** are simpler and sometimes good enough, but ignore how useful an entry is.",
+      "**A scan hurts LRU.** One pass over many different keys, such as a nightly report, pushes every useful entry out. Run the simulation with the *Scan* traffic to see it."
+    ] },
+    { "type": "h", "text": "Where caches live" },
+    { "type": "list", "items": [
+      "**Browser and CDN edge.** Closest to the user and the biggest saving, but hardest to invalidate: you control them mostly through HTTP headers such as `Cache-Control`.",
+      "**In-process memory.** Fastest (no network), but every server holds its own copy, copies disagree, and they are empty after each deploy.",
+      "**Shared cache (Redis, Memcached).** One copy for all servers and it survives deploys, at the cost of a network hop and a new dependency.",
+      "**Database buffer pool.** The database already caches hot pages in memory. Measure before adding another layer."
+    ] },
+    { "type": "p", "text": "Try it below. Step through the traffic and watch hits, misses and evictions. Then lower the capacity, switch to *Scan* traffic, shorten the TTL, and use the stampede button with single-flight off and on." },
+    { "type": "scene", "ref": "cache" }
+  ],
+  "example": [
+    { "type": "p", "text": "**A product page.** Peak traffic is 20,000 reads per second. The database comfortably handles about 2,000 queries per second. How good must the cache be?" },
+    { "type": "steps", "items": [
+      "Database budget 2,000 per second out of 20,000 requests means at most 10% may miss, so the hit ratio must be at least **90%**.",
+      "Latency, with a 1 ms cache and a 10 ms database: at 90% hits the average is `0.9 × 1 + 0.1 × 11 = 2.0 ms`; at 99% it is `1.1 ms`; without a cache it is 10 ms. Going from 90% to 99% barely changes latency but cuts database load from 2,000 to 200 per second.",
+      "Size: 5 million products at about 2 KB each is roughly 10 GB, which fits in one large node or a few shards. The hot set is much smaller, so a cache holding only part of it can already reach a high hit ratio.",
+      "Freshness: price changes must show within a minute, so use a **60 second TTL**, and also delete the key when a price is edited, so edits show immediately and the TTL only covers races.",
+      "Key design: `product:{id}:v3`. A version in the key lets you change the stored format without serving old-format values."
+    ] },
+    { "type": "callout", "tone": "warn", "text": "Check the assumption behind the 90% figure. It holds only if traffic is skewed enough for the cache to hold the hot set. If most reads are for rarely requested products, the same cache will hit far less often." }
+  ],
+  "tradeoffs": [
+    { "choice": "Longer TTL", "gain": "Higher hit ratio and less load on the database.", "cost": "Staler data, and a longer window in which a wrong value is served." },
+    { "choice": "Cache-aside (lazy loading)", "gain": "Only data that is read gets cached, and a cache failure degrades speed instead of breaking reads.", "cost": "The first read of every key misses, and the application carries the logic and its races." },
+    { "choice": "Write-through", "gain": "Cache is fresh for written keys, and reads stay simple.", "cost": "Slower writes, and the cache holds data nobody reads." },
+    { "choice": "Write-behind", "gain": "Very fast writes that can be batched.", "cost": "Writes can be lost if the cache fails before flushing, and ordering is harder." },
+    { "choice": "Bigger cache", "gain": "More of the hot set fits, so more hits.", "cost": "Memory cost, with diminishing returns once the hot set already fits." },
+    { "choice": "In-process cache vs shared cache", "gain": "In-process has no network hop. Shared has one copy that every server agrees on.", "cost": "In-process copies diverge across servers. Shared adds a hop and a dependency." }
+  ],
+  "failures": [
+    { "scenario": "Cache stampede (thundering herd)", "impact": "A hot key expires and hundreds of requests miss at the same moment. All of them query the database for the same value, and the slow database makes more requests pile up.", "mitigation": "Single-flight: one request reloads while the others wait. Serve the stale value while one request refreshes it. Add random jitter to TTLs so keys do not expire together." },
+    { "scenario": "Stale value after a write race", "impact": "A reader loads the old row, a writer updates the database and deletes the key, then the reader stores its old value in the cache. The cache is wrong until the TTL runs out.", "mitigation": "Keep TTLs short as a backstop. Use versioned values or leases so a late write of an old value is refused." },
+    { "scenario": "Cold start", "impact": "A new or restarted cache is empty, so the database suddenly takes the full read load.", "mitigation": "Warm the cache before sending traffic, ramp traffic up gradually, and rate-limit the database path." },
+    { "scenario": "Cache outage", "impact": "If the application cannot work without the cache, losing it is an outage. If it falls through to the database, the database may be overwhelmed.", "mitigation": "Use short timeouts and a circuit breaker, treat the cache as an optimisation, and protect the database with limits." },
+    { "scenario": "Hot key", "impact": "One very popular key overloads the single cache node that holds it, however well the rest is balanced.", "mitigation": "Add a small in-process cache in front, replicate the key to several nodes, or split it into several copies (`key#1`, `key#2`)." },
+    { "scenario": "Cache penetration", "impact": "Requests for keys that do not exist always miss and always reach the database. A bug or an attacker can turn this into a database load.", "mitigation": "Cache negative results with a short TTL, check input, or keep a Bloom filter of valid keys." }
+  ],
+  "realWorld": [
+    { "tech": "Redis and Memcached", "usage": "In-memory key-value stores used as shared caches. Redis offers several eviction policies, including LRU, LFU and TTL-based ones." },
+    { "tech": "CDNs (Cloudflare, Fastly, Amazon CloudFront)", "usage": "Cache HTTP responses near users. What may be cached and for how long is controlled by `Cache-Control` headers, defined in the HTTP caching standard (RFC 9111)." },
+    { "tech": "HTTP revalidation", "usage": "A cached copy can be checked cheaply with `ETag` and `If-None-Match`; the server answers 304 Not Modified if nothing changed." },
+    { "tech": "Memcache at Facebook", "usage": "Described in the NSDI 2013 paper *Scaling Memcache at Facebook*, which discusses leases to avoid stale sets and thundering herds." },
+    { "tech": "Database buffer pools", "usage": "Engines such as PostgreSQL and MySQL InnoDB keep hot pages in memory, so part of your read traffic is already cached before it reaches disk." }
+  ],
+  "interview": {
+    "expect": [
+      "Where would you put a cache in this design, and what exactly would you cache?",
+      "How do you keep the cache consistent with the database?",
+      "What happens when the cache is down, or when a very popular key expires?",
+      "How would you size the cache and choose an eviction policy?"
+    ],
+    "listenFor": [
+      "You start from the access pattern and the read to write ratio, not from \"add Redis\".",
+      "You state how stale the data may be and set the TTL from that, instead of guessing.",
+      "You raise invalidation and stampedes yourself, before being asked.",
+      "You can estimate the hit ratio needed to protect the database, as in the example above."
+    ]
+  },
+  "quiz": [
+    { "q": "A cache lookup takes 1 ms and a database query takes 10 ms. A miss pays for both. At an 80% hit ratio, what is the average read time?", "choices": ["2.0 ms", "2.8 ms", "3.0 ms", "5.5 ms"], "answer": 2, "why": "0.8 × 1 + 0.2 × (1 + 10) = 0.8 + 2.2 = 3.0 ms. 2.8 ms forgets that a miss also paid for the failed cache lookup." },
+    { "q": "A very popular key expires and hundreds of requests reach the database for the same value. Which change most directly stops this?", "choices": ["Use LFU instead of LRU", "Let one request reload the key while the others wait, or serve them the stale value", "Make every TTL ten times longer", "Switch from cache-aside to write-behind"], "answer": 1, "why": "That is single-flight (request coalescing). A longer TTL only makes the stampede rarer, and the eviction policy and write strategy do not affect it." },
+    { "q": "A nightly job reads one million different rows exactly once each through a small LRU cache. What happens to normal traffic afterwards?", "choices": ["Nothing: LRU ignores scans", "The hot entries were pushed out, so the hit ratio drops until they are reloaded", "The cache grows to hold all the rows", "Every key's TTL is reset"], "answer": 1, "why": "Each scanned row becomes the most recently used entry and evicts something older, so the useful entries are gone. This is why scans are often kept out of the cache or given a separate one." },
+    { "q": "Why do many systems delete the cached key when a row is updated, instead of writing the new value into the cache?", "choices": ["Deleting is faster than writing", "Caches cannot store updated values", "It removes the need for a TTL", "Two concurrent writers can leave the older value in the cache; deleting lets the next read load the current value"], "answer": 3, "why": "Overwriting risks a late older write winning. Deleting makes the next reader fetch the current row. A race still exists between a slow reader and a writer, so keep a TTL as a backstop." }
+  ],
+  "related": { "concepts": ["cache-aside", "LRU", "TTL", "stampede"] },
+  "references": [
+    { "title": "Amazon Builders' Library: Caching challenges and strategies", "url": "https://aws.amazon.com/builders-library/caching-challenges-and-strategies/", "note": "practical failure modes of caches", "checked": "2026-11-29" },
+    { "title": "RFC 9111: HTTP Caching", "url": "https://www.rfc-editor.org/rfc/rfc9111", "note": "the standard behind browser and CDN caching", "checked": "2026-11-29" },
+    { "title": "Nishtala et al., Scaling Memcache at Facebook (NSDI 2013)", "url": "https://www.usenix.org/conference/nsdi13/technical-sessions/presentation/nishtala", "note": "leases, stampedes and stale sets at scale", "checked": "2026-11-29" },
+    { "title": "Redis documentation: key eviction", "url": "https://redis.io/docs/latest/develop/reference/eviction/", "note": "eviction policies in practice", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

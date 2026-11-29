@@ -1,0 +1,100 @@
+{
+  "slug": "gateways-and-proxies",
+  "title": "API gateways and reverse proxies",
+  "module": "scalability",
+  "level": "core",
+  "minutes": 12,
+  "written": "2026-11-29",
+  "summary": "The front door of a system: what a reverse proxy and an API gateway do, and which cross-cutting jobs belong there.",
+  "prerequisites": ["load-balancing", "api-styles"],
+  "objectives": [
+    "Distinguish a forward proxy, a reverse proxy and an API gateway.",
+    "List the cross-cutting jobs done at the edge: TLS, authentication, rate limiting, routing, caching, observability.",
+    "Explain the backend-for-frontend pattern.",
+    "Recognise the risks: a bottleneck, a single point of failure and business logic creeping in."
+  ],
+  "problem": [
+    { "type": "p", "text": "With many backend services, every one would need to handle TLS, authentication, rate limits, logging and routing, and clients would need to know where each service lives. Doing this in each service duplicates work and spreads inconsistent behaviour." },
+    { "type": "p", "text": "A **reverse proxy** sits in front of servers and forwards client requests to them. An **API gateway** is a reverse proxy specialised for APIs, giving clients one entry point and applying shared policies before a request reaches a service." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 230, "alt": "Clients call an API gateway, which authenticates, rate limits and routes requests to the orders, users and search services.", "caption": "One entry point applies the same policies to every request, then routes by path.",
+      "nodes": [
+        { "id": "c", "label": "Clients", "sub": "web, mobile", "x": 10, "y": 85, "w": 110 },
+        { "id": "g", "label": "API gateway", "sub": "TLS, auth, limits, routing", "x": 190, "y": 70, "w": 200, "h": 64, "kind": "accent" },
+        { "id": "o", "label": "Orders", "x": 500, "y": 10, "w": 110 },
+        { "id": "u", "label": "Users", "x": 500, "y": 85, "w": 110 },
+        { "id": "s", "label": "Search", "x": 500, "y": 160, "w": 110 }
+      ],
+      "edges": [ { "from": "c", "to": "g" }, { "from": "g", "to": "o", "label": "/orders" }, { "from": "g", "to": "u", "label": "/users" }, { "from": "g", "to": "s", "label": "/search" } ] },
+    { "type": "h", "text": "Which proxy is which" },
+    { "type": "list", "items": [
+      "**Forward proxy:** acts for clients, for example a corporate proxy to the internet. The server does not see the real client.",
+      "**Reverse proxy:** acts for servers. Clients talk to the proxy and do not know which server answered. Provides load balancing, TLS termination, compression and caching.",
+      "**API gateway:** a reverse proxy with API-aware features: authentication, per-client rate limits, request transformation, versioning and analytics."
+    ] },
+    { "type": "h", "text": "Jobs done at the edge" },
+    { "type": "list", "items": [
+      "**TLS termination** and certificate management in one place.",
+      "**Authentication:** verify the token or key, and pass a trusted identity to services.",
+      "**Rate limiting and quotas** per client or key.",
+      "**Routing** by host, path or header, and version management.",
+      "**Caching** of safe responses and **compression**.",
+      "**Observability:** a request ID, access logs, metrics and trace headers on every request."
+    ] },
+    { "type": "h", "text": "Backend for frontend" },
+    { "type": "p", "text": "Different clients need different shapes of data. A **backend for frontend (BFF)** is a small gateway-like service per client type (web, mobile) that aggregates calls to internal services and returns exactly what that client needs. It keeps client-specific logic out of the core services." },
+    { "type": "callout", "tone": "warn", "text": "Keep business logic out of the gateway. If it grows rules about orders or pricing, it becomes a shared, hard-to-change monolith that every team must coordinate on." }
+  ],
+  "example": [
+    { "type": "p", "text": "**A mobile app** talks to an orders service, a users service and a catalogue service." },
+    { "type": "steps", "items": [
+      "The app calls only `api.example.com`. The gateway terminates TLS, checks the access token, and rejects bad or expired ones before any service is touched.",
+      "It applies a limit of 100 requests per minute per user, and returns 429 with `Retry-After` when exceeded.",
+      "`/orders/*` goes to the orders service, and `/catalogue/*` to the catalogue service, which can move or scale without the app noticing.",
+      "A mobile BFF endpoint `/home` calls three services in parallel and returns one compact JSON document, saving the phone three round trips.",
+      "Every request gets an `X-Request-Id` that all services log, so one user complaint can be traced end to end."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "A central gateway", "gain": "Consistent security and policy, simple clients, one place to observe.", "cost": "An extra hop, and a component every request depends on." },
+    { "choice": "Policies in each service instead", "gain": "No shared bottleneck and services stay independent.", "cost": "Duplication and inconsistent behaviour." },
+    { "choice": "One gateway for everything", "gain": "Simple to run.", "cost": "A shared dependency and a team bottleneck." },
+    { "choice": "A BFF per client type", "gain": "Tailored responses and fewer round trips.", "cost": "More services to maintain, with some duplicated code." }
+  ],
+  "failures": [
+    { "scenario": "Gateway outage", "impact": "No traffic reaches any service, so everything is down.", "mitigation": "Run it redundantly across zones, keep it simple, and deploy changes gradually." },
+    { "scenario": "Gateway as a bottleneck", "impact": "Added latency and limited throughput as all traffic funnels through it.", "mitigation": "Scale it horizontally, keep per-request work light, and push heavy logic elsewhere." },
+    { "scenario": "Business logic leaks in", "impact": "The gateway becomes a fragile monolith that every team must change.", "mitigation": "Limit it to cross-cutting concerns, and review changes strictly." },
+    { "scenario": "Trusting identity headers from outside", "impact": "A client sets the internal user header itself and impersonates others.", "mitigation": "Strip such headers at the edge, and have the gateway set them after authentication." }
+  ],
+  "realWorld": [
+    { "tech": "NGINX, Envoy and HAProxy", "usage": "Common reverse proxies, often configured as gateways." },
+    { "tech": "Kong, AWS API Gateway and Apigee", "usage": "API gateway products with authentication, quotas and analytics built in." },
+    { "tech": "Netflix Zuul and Spring Cloud Gateway", "usage": "Gateways written for microservice fleets." }
+  ],
+  "interview": {
+    "expect": [
+      "Why put an API gateway in front of your services?",
+      "What would you do at the gateway and what would you leave to services?",
+      "How do you stop the gateway becoming a single point of failure?"
+    ],
+    "listenFor": [
+      "You list concrete cross-cutting concerns.",
+      "You keep business logic out and say why.",
+      "You make the gateway redundant and horizontally scalable."
+    ]
+  },
+  "quiz": [
+    { "q": "Which is a good job for an API gateway?", "choices": ["Storing user data","Computing order totals","Authenticating tokens and enforcing per-client rate limits","Running database migrations"], "answer": 2, "why": "Cross-cutting policies such as authentication and rate limiting suit the edge. Business rules belong in services." },
+    { "q": "What is a backend for frontend?", "choices": ["A small service per client type that aggregates backend calls into the shape that client needs","A database replica","A cache for images","A type of load balancer algorithm"], "answer": 0, "why": "It lets web and mobile each get tailored responses without pushing client-specific logic into core services." },
+    { "q": "Why should the gateway strip internal identity headers from incoming requests?", "choices": ["To speed up TLS","To save bandwidth","To enable caching","So a client cannot forge them and impersonate another user"], "answer": 3, "why": "Services trust headers the gateway sets after authentication. If clients could send them, they could claim any identity." }
+  ],
+  "related": { "concepts": ["API gateway", "reverse proxy", "BFF"] },
+  "references": [
+    { "title": "Microservices.io: API Gateway pattern", "url": "https://microservices.io/patterns/apigateway.html", "note": "the pattern and its trade-offs", "checked": "2026-11-29" },
+    { "title": "Sam Newman: Pattern: Backends For Frontends", "url": "https://samnewman.io/patterns/architectural/bff/", "note": "origin of the BFF idea", "checked": "2026-11-29" },
+    { "title": "NGINX: Reverse proxy", "url": "https://docs.nginx.com/nginx/admin-guide/web-server/reverse-proxy/", "note": "configuration of a reverse proxy", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

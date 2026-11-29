@@ -1,0 +1,104 @@
+{
+  "slug": "two-phase-commit-and-sagas",
+  "title": "Distributed transactions: 2PC and sagas",
+  "module": "consistency",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-29",
+  "summary": "Making a change across several services or shards succeed or fail as a whole: two-phase commit, and sagas with compensation.",
+  "prerequisites": ["transactions-and-isolation", "partial-failure"],
+  "objectives": [
+    "Explain why a transaction spanning several databases or services is hard.",
+    "Describe two-phase commit, its blocking problem and when it is used.",
+    "Describe the saga pattern with compensating actions, and orchestration versus choreography.",
+    "Choose between them, and design so that most operations stay inside one service."
+  ],
+  "problem": [
+    { "type": "p", "text": "A single database can make several changes atomic. But booking a trip may need a flight service, a hotel service and a payment service, each with its own database. There is no shared transaction. If the payment succeeds and the hotel fails, you need to undo the payment. If a service crashes halfway, the others must not be left in conflict." },
+    { "type": "p", "text": "The cleanest answer is to avoid the problem: keep data that must change together inside one service and one database. When that is impossible, you choose between locking everything until all agree (two-phase commit) and committing step by step with a plan to undo (a saga)." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 240, "alt": "In two-phase commit a coordinator asks all participants to prepare, and if all vote yes tells them to commit. In a saga, services perform local transactions in sequence, and if one fails, the previous steps are undone by compensating actions.", "caption": "2PC locks and decides together. A saga commits step by step and undoes with compensations.",
+      "nodes": [
+        { "id": "co", "label": "Coordinator", "x": 10, "y": 20, "w": 130 },
+        { "id": "p1", "label": "Participant 1", "x": 220, "y": 10, "w": 130 },
+        { "id": "p2", "label": "Participant 2", "x": 220, "y": 70, "w": 130 },
+        { "id": "s1", "label": "Reserve seat", "x": 10, "y": 160, "w": 130 },
+        { "id": "s2", "label": "Charge card", "x": 170, "y": 160, "w": 130 },
+        { "id": "s3", "label": "Book hotel", "sub": "fails", "x": 330, "y": 160, "w": 130, "kind": "bad" },
+        { "id": "u", "label": "Refund, release seat", "sub": "compensations", "x": 490, "y": 160, "w": 140, "kind": "ok" }
+      ],
+      "edges": [ { "from": "co", "to": "p1", "label": "prepare" }, { "from": "co", "to": "p2", "label": "prepare" }, { "from": "s1", "to": "s2" }, { "from": "s2", "to": "s3" }, { "from": "s3", "to": "u", "dashed": true } ] },
+    { "type": "h", "text": "Two-phase commit (2PC)" },
+    { "type": "steps", "items": [
+      "**Prepare:** the coordinator asks every participant, 'can you commit?'. Each does the work, writes it durably, **locks** the data, and votes yes or no. A yes is a promise that it can commit if told.",
+      "**Commit or abort:** if all vote yes, the coordinator logs the decision and tells everyone to commit. If any votes no, or times out, it tells everyone to abort."
+    ] },
+    { "type": "p", "text": "It gives atomic commit across participants, but has a serious flaw: it **blocks**. If the coordinator crashes after participants have voted yes but before they hear the decision, they hold locks and cannot decide on their own, because the coordinator may have decided either way. They wait until it recovers. It also needs participants that support the protocol (XA), and holds locks across network round trips, which hurts throughput. It is most appropriate within one system, or where a few reliable participants are involved." },
+    { "type": "h", "text": "Sagas" },
+    { "type": "p", "text": "A **saga** splits a long transaction into a sequence of **local** transactions, each committed immediately in its own service. If a later step fails, earlier steps are undone by **compensating actions** (refund the payment, release the seat). There are no cross-service locks, so it scales and survives failures. The price is that the system is **temporarily inconsistent** (the seat is reserved but the payment not yet taken) and compensations must be designed and made reliable." },
+    { "type": "list", "items": [
+      "**Orchestration:** a central orchestrator tells each service what to do and decides on compensation. Easy to follow and debug; the orchestrator is another component.",
+      "**Choreography:** services react to each other's events with no central controller. Loosely coupled, but the overall flow is spread across services and harder to see."
+    ] },
+    { "type": "h", "text": "Making sagas reliable" },
+    { "type": "list", "items": [
+      "Steps and compensations must be **idempotent**, because they will be retried.",
+      "Persist the saga's state, so it can resume after a crash.",
+      "Some actions cannot be undone (an email sent). Put them last, or design a corrective follow-up.",
+      "Use the **outbox pattern** so that a service's state change and its event are published atomically."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**Order checkout** across inventory, payment and shipping services, orchestrated as a saga." },
+    { "type": "steps", "items": [
+      "Order service creates the order as `PENDING` and starts the saga.",
+      "Inventory reserves the items (local transaction). Payment charges the card. Shipping creates a shipment.",
+      "Suppose shipping fails because the address is invalid. The orchestrator runs compensations in reverse: refund the payment, release the inventory, and mark the order `CANCELLED`.",
+      "If the orchestrator crashes after the refund request, it resumes from its saved state and retries. The refund uses an idempotency key, so it happens once.",
+      "During the saga the customer's order shows `PENDING`. This visible, intermediate state is the price of avoiding distributed locks."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "2PC", "gain": "Atomic, with all-or-nothing commit and no visible intermediate state.", "cost": "Blocking on coordinator failure, locks held across the network, and lower throughput." },
+    { "choice": "Sagas", "gain": "No distributed locks, scalable and resilient.", "cost": "Intermediate states are visible, and compensation logic is hard to get right." },
+    { "choice": "Orchestration", "gain": "Clear control flow and one place to monitor.", "cost": "A central component that must be reliable." },
+    { "choice": "Choreography", "gain": "Loose coupling.", "cost": "The flow is implicit, and cyclic dependencies are easy to create." }
+  ],
+  "failures": [
+    { "scenario": "Coordinator crash in 2PC", "impact": "Participants hold locks in the prepared state and block until recovery.", "mitigation": "Replicate the coordinator, log decisions durably, and prefer designs that avoid 2PC across unreliable parties." },
+    { "scenario": "Compensation fails", "impact": "A refund cannot be issued, leaving the system inconsistent.", "mitigation": "Retry with idempotency, alert, and escalate to manual repair queues." },
+    { "scenario": "Seeing intermediate state", "impact": "Other users or services act on a half-complete saga (the seat looks sold but payment fails).", "mitigation": "Use semantic locks, pending states and clear status values." },
+    { "scenario": "Duplicate step execution", "impact": "A retried step charges twice or reserves twice.", "mitigation": "Make every step idempotent with keys." }
+  ],
+  "realWorld": [
+    { "tech": "XA transactions and Spanner", "usage": "Use two-phase commit, with Spanner running it over Paxos groups to avoid coordinator blocking." },
+    { "tech": "Temporal, AWS Step Functions and Camunda", "usage": "Workflow engines that persist saga state and handle retries and compensations." },
+    { "tech": "Event-driven microservices with Kafka", "usage": "Choreographed sagas where services publish and consume domain events." }
+  ],
+  "interview": {
+    "expect": [
+      "How do you keep data consistent across several microservices?",
+      "What are the downsides of two-phase commit?",
+      "Design a checkout flow that rolls back if any step fails."
+    ],
+    "listenFor": [
+      "You explain blocking in 2PC and why sagas are favoured across services.",
+      "You describe compensations that are idempotent and persisted state.",
+      "You try to keep related data in one service so a local transaction suffices."
+    ]
+  },
+  "quiz": [
+    { "q": "What is the main weakness of two-phase commit?", "choices": ["It is not atomic","It only works for reads","It needs no logs","It can block participants, holding locks, if the coordinator fails after prepare"], "answer": 3, "why": "Prepared participants cannot decide alone, so they wait for the coordinator, holding locks the whole time." },
+    { "q": "In a saga, what happens when step 3 of 4 fails?", "choices": ["Nothing; steps 1 and 2 stay","Compensating actions undo steps 2 and 1","All steps roll back by the database","The saga retries forever"], "answer": 1, "why": "Earlier local transactions are already committed, so they are undone by explicit compensating actions." },
+    { "q": "Why must saga steps be idempotent?", "choices": ["For speed","To avoid logging","Because they may be retried after failures, and repeating must not double-apply them","To use less memory"], "answer": 2, "why": "Crashes and timeouts lead to re-execution, so a repeated step must have the same effect as one execution." },
+    { "q": "Which is true of choreography?", "choices": ["Services react to each other's events with no central controller","A central orchestrator controls every step","It is the same as 2PC","It needs no events"], "answer": 0, "why": "Each service publishes events and reacts to others'. That gives loose coupling but a less visible overall flow." }
+  ],
+  "related": { "concepts": ["2PC", "saga", "compensation"] },
+  "references": [
+    { "title": "Garcia-Molina and Salem, Sagas (SIGMOD 1987)", "url": "https://www.cs.cornell.edu/andru/cs711/2002fa/reading/sagas.pdf", "note": "the original saga paper", "checked": "2026-11-29" },
+    { "title": "microservices.io: Saga pattern", "url": "https://microservices.io/patterns/data/saga.html", "note": "orchestration and choreography", "checked": "2026-11-29" },
+    { "title": "Helland, Life beyond distributed transactions (CIDR 2007)", "url": "https://www.ics.uci.edu/~cs223/papers/cidr07p15.pdf", "note": "why large systems avoid distributed transactions", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

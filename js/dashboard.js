@@ -1,4 +1,5 @@
 import { $, el, initTheme, link, showLoading, showStatus } from './common.js?v=15';
+import { loadCatalog } from './course/catalog.js';
 import { announce, authState, googleButton, loadStyles, privateFetch, signInUrl, sync, whenAuth } from './account.js?v=15';
 
 const root = $('dashboard');
@@ -13,11 +14,13 @@ const HEADINGS = {
   company_dsa: 'Coding problems you marked',
   ai: 'AI questions you marked',
   system_design: 'System design questions you marked',
+  lessons: 'Foundations lessons you marked',
 };
 const EMPTY = {
   company_dsa: 'You have not marked any coding problems yet. Mark one Done or Revisit on a company page and it appears here.',
   ai: 'You have not marked any AI questions yet. Mark one Done or Revisit on the AI prep page and it appears here.',
   system_design: 'You have not marked any system design questions yet. Mark one Done or Revisit on the system design page and it appears here.',
+  lessons: 'You have not marked any Foundations lessons yet. Mark one Done or Revisit on a lesson, or in the course list, and it appears here.',
 };
 const PHRASE = 'delete my account';
 
@@ -42,6 +45,74 @@ function totalCard([key, label], t) {
   meter.setAttribute('aria-label', `${label}: ${t.done} of ${t.total} done`);
   card.append(big, meter, el('span', 'muted small', `${t.revisit} to revisit`));
   return card;
+}
+
+// ---- the Foundations course: its own box and list, from /me/lessons and the course index -----------------------------------
+// null when the course progress could not be loaded: the rest of the dashboard still works, and the box says so.
+async function loadLessons() {
+  try {
+    const [response, catalog] = await Promise.all([privateFetch('/me/lessons'), loadCatalog()]);
+    if (!response.ok) return null;
+    const marked = new Map((await response.json()).data.items.map((i) => [i.slug, i.status]));
+    const lessons = catalog.published.map((l) => ({ slug: l.slug, title: l.title, module: l.module.title, status: marked.get(l.slug) ?? 'none' }));
+    return { lessons, done: lessons.filter((l) => l.status === 'done').length, revisit: lessons.filter((l) => l.status === 'revisit').length };
+  } catch {
+    return null;
+  }
+}
+
+function lessonsTotal(course) {
+  const card = el('button', 'total');
+  card.type = 'button';
+  const label = 'Foundations course';
+  card.append(el('span', 'muted small', label));
+  if (!course) {
+    card.append(el('strong', null, '–'), el('span', 'muted small', 'temporarily unavailable'));
+    return card;
+  }
+  const total = course.lessons.length;
+  const big = el('strong', null, `${course.done}`);
+  big.append(el('span', 'muted small', ` of ${total} done`));
+  const meter = el('progress', 'meter');
+  meter.max = Math.max(total, 1);
+  meter.value = course.done;
+  meter.setAttribute('aria-label', `${label}: ${course.done} of ${total} lessons done`);
+  card.append(big, meter, el('span', 'muted small', `${course.revisit} to revisit`));
+  return card;
+}
+
+function lessonsPanel(host, course) {
+  if (!course) { showStatus(host, 'Your course progress is temporarily unavailable. It is safe. Please try again in a few minutes.'); return; }
+  const filter = el('select', 'select');
+  for (const [value, text] of [['all', 'Done and Revisit'], ['done', 'Done'], ['revisit', 'Revisit']]) {
+    const option = el('option', null, text);
+    option.value = value;
+    filter.append(option);
+  }
+  const field = el('label', 'field', 'Show');
+  field.append(filter);
+  const controls = el('div', 'controls');
+  controls.append(field);
+  const list = el('ul', 'qs');
+  const status = el('div');
+  host.replaceChildren(controls, list, status);
+  const paint = () => {
+    list.replaceChildren();
+    const shown = course.lessons.filter((l) => (filter.value === 'all' ? l.status !== 'none' : l.status === filter.value));
+    for (const l of shown) {
+      const li = el('li');
+      const head = el('div', 'qhead');
+      const a = el('a', 'qlink', l.title);
+      a.href = `/learn/${l.slug}`;
+      head.append(a, el('span', l.status === 'done' ? 'badge' : 'chip', l.status === 'done' ? 'Done' : 'Revisit'));
+      li.append(head, el('span', 'muted small', l.module));
+      list.append(li);
+    }
+    status.replaceChildren();
+    if (!shown.length) showStatus(status, filter.value === 'all' ? EMPTY.lessons : 'Nothing here with that status yet.');
+  };
+  filter.addEventListener('change', paint);
+  paint();
 }
 
 // ---- the person's marked questions of one kind (Done and Revisit), 25 a page, newest first ---------------------------------
@@ -109,7 +180,7 @@ function marksPanel(host, type) {
 }
 
 // The lower part of the page: the list for whichever summary box is selected (pressed).
-function viewCard(data, cards) {
+function viewCard(data, cards, course) {
   const card = el('section', 'card');
   const heading = el('h2');
   const panel = el('div', 'wrap');
@@ -126,6 +197,7 @@ function viewCard(data, cards) {
     }
     heading.textContent = HEADINGS[key];
     if (key === 'companies') panel.replaceChildren(companiesCard(data.companies, data.partial === true, data.breakdownMarks));
+    else if (key === 'lessons') lessonsPanel(panel, course);
     else marksPanel(panel, key);
   };
   for (const [key, button] of cards) button.addEventListener('click', () => show(key));
@@ -272,6 +344,7 @@ async function render() {
   root.append(holder);
   showLoading(holder, 'Loading…');
   let data;
+  const courseLoad = loadLessons();
   try {
     const response = await privateFetch('/me/dashboard');
     if (response.status === 401) { showStatus(holder, 'Your session has ended. Sign in again to see your progress.'); return; }
@@ -285,8 +358,10 @@ async function render() {
   totals.setAttribute('aria-label', 'Totals');
   const cards = new Map([['companies', companiesTotal(data.companies.length)]]);
   for (const entry of TOTALS) cards.set(entry[0], totalCard(entry, data.totals[entry[0]]));
+  const course = await courseLoad;
+  cards.set('lessons', lessonsTotal(course));
   totals.append(...cards.values());
-  holder.replaceChildren(totals, viewCard(data, cards), deletionCard(authState().user));
+  holder.replaceChildren(totals, viewCard(data, cards, course), deletionCard(authState().user));
 }
 
 initTheme();

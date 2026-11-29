@@ -1,0 +1,110 @@
+{
+  "slug": "interview-steps",
+  "title": "A framework for the interview",
+  "module": "interview-framework",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-30",
+  "summary": "A repeatable structure for a 45-minute system design interview: requirements, estimates, interface, high-level design, deep dives and wrap-up.",
+  "prerequisites": ["back-of-envelope-estimation", "how-this-course-works"],
+  "objectives": [
+    "Lay out the stages of a system design interview and a rough time budget for each.",
+    "Say what the interviewer is evaluating at each stage.",
+    "Drive the conversation, and adapt the plan when the interviewer redirects.",
+    "Recover from a wrong turn without losing the thread."
+  ],
+  "problem": [
+    { "type": "p", "text": "A system design question is deliberately open: 'Design a photo-sharing service'. With 45 minutes and no single right answer, candidates fail not for lack of knowledge but for lack of **structure**: they dive into one component, forget requirements, run out of time, or never reach the trade-offs the interviewer wanted to hear." },
+    { "type": "p", "text": "A framework gives you the same reliable path every time, so your attention goes to the content. It also shows the interviewer how you would approach real, ambiguous work." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 190, "alt": "The six stages of a system design interview in order with suggested minutes: requirements 5, estimates 5, API and data model 5, high-level design 10, deep dives 15, wrap-up 5.", "caption": "A suggested 45-minute budget. Spend the most time where the design is hardest.",
+      "nodes": [
+        { "id": "a", "label": "Requirements", "sub": "5 min", "x": 5, "y": 70, "w": 95 },
+        { "id": "b", "label": "Estimates", "sub": "5 min", "x": 112, "y": 70, "w": 90 },
+        { "id": "c", "label": "API and data", "sub": "5 min", "x": 214, "y": 70, "w": 95 },
+        { "id": "d", "label": "High-level", "sub": "10 min", "x": 321, "y": 70, "w": 95 },
+        { "id": "e", "label": "Deep dives", "sub": "15 min", "x": 428, "y": 70, "w": 95, "kind": "accent" },
+        { "id": "f", "label": "Wrap-up", "sub": "5 min", "x": 535, "y": 70, "w": 95 }
+      ],
+      "edges": [ { "from": "a", "to": "b" }, { "from": "b", "to": "c" }, { "from": "c", "to": "d" }, { "from": "d", "to": "e" }, { "from": "e", "to": "f" } ] },
+    { "type": "h", "text": "The stages" },
+    { "type": "steps", "items": [
+      "**Requirements (about 5 minutes).** Ask questions. Pin down who the users are, the core features, scale and the non-functional needs (latency, availability, consistency). Agree what is **out of scope**. This is the most valuable five minutes. See the next lesson.",
+      "**Estimates (about 5 minutes).** Users to requests per second, storage and bandwidth. Use them to make decisions, such as 'one database is enough' or 'this needs sharding and a CDN'.",
+      "**API and data model (about 5 minutes).** The main endpoints or calls, and the core entities with their keys and access patterns.",
+      "**High-level design (about 10 minutes).** Draw the boxes: clients, entry point, services, data stores, queues, caches. Walk through the main flows end to end, reading and writing.",
+      "**Deep dives (about 15 minutes).** Pick the hardest or most interesting parts, often steered by the interviewer, and go deep: data partitioning, consistency, caching, failure handling, a particular algorithm. This is where senior candidates distinguish themselves.",
+      "**Wrap-up (about 5 minutes).** Summarise the design, name bottlenecks and failure points, and how you would monitor and evolve it. State what you would do with more time."
+    ] },
+    { "type": "h", "text": "What is being evaluated" },
+    { "type": "list", "items": [
+      "**Problem solving:** do you clarify and decompose before designing?",
+      "**Technical breadth and depth:** do you know the building blocks, and can you go deep on one?",
+      "**Trade-off reasoning:** do you say why, and what it costs?",
+      "**Communication:** can you explain clearly, structure your thinking and respond to feedback?",
+      "**Judgement:** do you right-size the solution to the requirements?"
+    ] },
+    { "type": "h", "text": "Driving the conversation" },
+    { "type": "list", "items": [
+      "**Think aloud,** and state your plan at the start: 'I will clarify requirements, estimate scale, sketch the API, draw a high-level design and then go deeper where you would like.'",
+      "**Check in:** after the high-level design, ask which area the interviewer would like to explore.",
+      "**Follow hints.** If they steer you elsewhere, go there. They are telling you what they care about.",
+      "**Write things down** on the whiteboard: requirements, numbers and the diagram, so you and the interviewer can refer back.",
+      "If you realise an earlier choice was wrong, **say so and fix it**. That is a good signal, not a failure."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**'Design a URL shortener'**, following the framework in outline." },
+    { "type": "steps", "items": [
+      "**Requirements:** create short links, redirect, optional custom alias, expiry; 100 million new links a month, read-heavy, redirects under 100 ms, high availability. Out of scope: analytics dashboards.",
+      "**Estimates:** `100M / 2.6M seconds ≈ 40` writes per second, a read to write ratio of 100:1 gives about 4,000 reads per second. Storage: 100M × 500 bytes × 5 years ≈ 3 TB. Small; a single replicated database fits, with a cache for hot links.",
+      "**API and data:** `POST /links` and `GET /{code}` returning a 301 or 302. A table keyed by `code`.",
+      "**High-level:** load balancer, stateless app servers, cache, database, a key generation approach.",
+      "**Deep dive:** how to generate unique short codes without collisions at scale, how to cache and expire, and what happens on database failover.",
+      "**Wrap-up:** single points of failure, monitoring redirect latency and error rate, and future needs such as analytics via an event stream."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Following a rigid structure", "gain": "Predictable coverage and calm under pressure.", "cost": "Can feel scripted if you ignore the interviewer's cues." },
+    { "choice": "Going deep early", "gain": "Shows expertise quickly.", "cost": "Risks missing requirements and running out of time for the rest." },
+    { "choice": "Going broad only", "gain": "Covers everything.", "cost": "Shallow, with no evidence you can go deep." },
+    { "choice": "Spending long on estimates", "gain": "Strong justification for choices.", "cost": "Uses time you need for the design itself." }
+  ],
+  "failures": [
+    { "scenario": "Starting to draw immediately", "impact": "The design solves the wrong problem, or misses scale and consistency needs.", "mitigation": "Spend the first minutes on questions and write the requirements down." },
+    { "scenario": "Running out of time", "impact": "Deep dives and trade-offs never happen.", "mitigation": "Keep a time budget and move on from stages that are good enough." },
+    { "scenario": "Monologue with no check-ins", "impact": "You go deep on something the interviewer does not care about.", "mitigation": "Pause at each stage and ask whether to go on or to dig in." },
+    { "scenario": "Defending a flawed choice", "impact": "Appears inflexible and wastes time.", "mitigation": "Accept feedback, and revise the design with a reason." }
+  ],
+  "realWorld": [
+    { "tech": "Design documents and design reviews", "usage": "Real teams write the same structure: goals, non-goals, requirements, options, trade-offs and risks." },
+    { "tech": "Architecture decision records", "usage": "Capture the context, the options considered and why one was chosen." },
+    { "tech": "Incident postmortems", "usage": "Show how real systems fail, which is useful material for the wrap-up stage." }
+  ],
+  "interview": {
+    "expect": [
+      "Design [a familiar product].",
+      "Walk me through how you would approach this.",
+      "Where would you like to go deeper?"
+    ],
+    "listenFor": [
+      "A stated plan and time awareness.",
+      "Requirements and scale driving each decision.",
+      "Responsiveness to the interviewer's hints."
+    ]
+  },
+  "quiz": [
+    { "q": "Which stage usually deserves the most time?", "choices": ["Requirements","Deep dives on the hardest parts","Wrap-up","Drawing the logo"], "answer": 1, "why": "Deep dives show depth and trade-off judgement, so they get the largest share after the basics are in place." },
+    { "q": "The interviewer asks about a part you had planned to cover later. What should you do?", "choices": ["Insist on your order","Ignore it","Follow their direction, since it tells you what they care about","Change the topic"], "answer": 2, "why": "Hints reveal what is being evaluated. Adapting is part of the skill being tested." },
+    { "q": "Why write requirements and numbers on the board?", "choices": ["So you and the interviewer can refer back and justify decisions","To fill space","To avoid drawing","To slow down"], "answer": 0, "why": "Visible assumptions keep the discussion anchored and let you point to them when explaining trade-offs." },
+    { "q": "You realise your earlier choice does not meet a requirement. What is best?", "choices": ["Say nothing","Blame the question","Start over silently","Say so, explain, and correct the design"], "answer": 3, "why": "Noticing and fixing mistakes openly is what engineers do in real design reviews." }
+  ],
+  "related": { "concepts": ["interview framework"] },
+  "references": [
+    { "title": "Google SRE Book: Introduction (the role of design under constraints)", "url": "https://sre.google/sre-book/introduction/", "note": "thinking about reliability and trade-offs", "checked": "2026-11-30" },
+    { "title": "Michael Nygard: Documenting architecture decisions", "url": "https://www.cognitect.com/blog/2011/11/15/documenting-architecture-decisions", "note": "a lightweight record of choices and context", "checked": "2026-11-30" },
+    { "title": "AWS Well-Architected Framework", "url": "https://aws.amazon.com/architecture/well-architected/", "note": "a checklist of design considerations", "checked": "2026-11-30" }
+  ],
+  "video": null
+}

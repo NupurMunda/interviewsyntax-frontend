@@ -1,0 +1,865 @@
+{
+  "version": 1,
+  "title": "System Design Foundations",
+  "intro": "A structured path from the basics to a full interview-ready design. Each lesson explains the problem, shows how the mechanism works with a diagram and a simulation you can run, and ends with trade-offs, failure scenarios, interview angles and a knowledge check.",
+  "modules": [
+    {
+      "id": "orientation",
+      "number": 0,
+      "title": "Orientation and numbers",
+      "dependsOn": [],
+      "summary": "The vocabulary and arithmetic every later lesson assumes.",
+      "lessons": [
+        {
+          "slug": "how-this-course-works",
+          "title": "How this course works",
+          "level": "core",
+          "status": "published",
+          "minutes": 8
+        },
+        {
+          "slug": "latency-and-throughput",
+          "title": "Latency and throughput",
+          "level": "core",
+          "status": "published",
+          "minutes": 15
+        },
+        {
+          "slug": "back-of-envelope-estimation",
+          "title": "Back-of-envelope estimation",
+          "level": "core",
+          "status": "published",
+          "minutes": 15,
+          "questionIds": [
+            4032,
+            4037
+          ]
+        },
+        {
+          "slug": "availability-and-nines",
+          "title": "Availability and the nines",
+          "level": "core",
+          "status": "published",
+          "minutes": 15
+        }
+      ]
+    },
+    {
+      "id": "networking",
+      "number": 1,
+      "title": "Networking and fundamentals",
+      "dependsOn": [
+        "orientation"
+      ],
+      "summary": "What happens between a click and a response.",
+      "lessons": [
+        {
+          "slug": "request-lifecycle",
+          "title": "The life of a request",
+          "level": "core",
+          "status": "published",
+          "minutes": 15
+        },
+        {
+          "slug": "dns",
+          "title": "DNS",
+          "level": "core",
+          "status": "published",
+          "minutes": 15
+        },
+        {
+          "slug": "tcp-udp-tls",
+          "title": "TCP, UDP and TLS",
+          "level": "core",
+          "status": "published",
+          "minutes": 15
+        },
+        {
+          "slug": "http-versions",
+          "title": "HTTP/1.1, HTTP/2 and HTTP/3",
+          "level": "core",
+          "status": "published",
+          "minutes": 15
+        },
+        {
+          "slug": "api-styles",
+          "title": "REST, gRPC and GraphQL",
+          "level": "core",
+          "status": "published",
+          "minutes": 15
+        },
+        {
+          "slug": "realtime-transports",
+          "title": "WebSocket, SSE and long polling",
+          "level": "core",
+          "status": "published",
+          "minutes": 15,
+          "questionIds": [
+            4069,
+            4070,
+            4071
+          ]
+        },
+        {
+          "slug": "pagination-and-idempotency-keys",
+          "title": "Pagination and idempotency keys",
+          "level": "core",
+          "status": "published",
+          "minutes": 15,
+          "questionIds": [
+            4068
+          ]
+        }
+      ]
+    },
+    {
+      "id": "scalability",
+      "number": 2,
+      "title": "Scalability and load balancing",
+      "dependsOn": [
+        "orientation",
+        "networking"
+      ],
+      "summary": "Serving more traffic by adding machines, and spreading the work.",
+      "lessons": [
+        {
+          "slug": "vertical-vs-horizontal",
+          "title": "Vertical vs horizontal scaling",
+          "level": "core",
+          "status": "published",
+          "minutes": 12
+        },
+        {
+          "slug": "stateless-services",
+          "title": "Stateless services",
+          "level": "core",
+          "status": "published",
+          "minutes": 12
+        },
+        {
+          "slug": "load-balancing",
+          "title": "Load balancing",
+          "level": "core",
+          "status": "published",
+          "minutes": 20,
+          "questionIds": [
+            4063
+          ]
+        },
+        {
+          "slug": "health-checks",
+          "title": "Health checks and failover",
+          "level": "core",
+          "status": "published",
+          "minutes": 12
+        },
+        {
+          "slug": "gateways-and-proxies",
+          "title": "API gateways and reverse proxies",
+          "level": "core",
+          "status": "published",
+          "minutes": 12
+        },
+        {
+          "slug": "autoscaling",
+          "title": "Autoscaling",
+          "level": "core",
+          "status": "published",
+          "minutes": 12
+        }
+      ]
+    },
+    {
+      "id": "caching-and-cdns",
+      "number": 3,
+      "title": "Caching and CDNs",
+      "dependsOn": [
+        "orientation",
+        "scalability"
+      ],
+      "summary": "Answering from a nearby copy instead of doing the work again.",
+      "lessons": [
+        {
+          "slug": "caching",
+          "title": "Caching",
+          "level": "core",
+          "status": "published",
+          "minutes": 20,
+          "questionIds": [
+            4042,
+            4046,
+            4049,
+            4054,
+            4057,
+            4058,
+            4065,
+            4075
+          ]
+        },
+        {
+          "slug": "cache-patterns",
+          "title": "Cache patterns: aside, through, behind",
+          "level": "core",
+          "status": "published",
+          "minutes": 15,
+          "questionIds": [
+            4054
+          ]
+        },
+        {
+          "slug": "eviction-and-ttl",
+          "title": "Eviction policies and TTL",
+          "level": "core",
+          "status": "published",
+          "minutes": 12
+        },
+        {
+          "slug": "invalidation-and-stampedes",
+          "title": "Invalidation and cache stampedes",
+          "level": "core",
+          "status": "published",
+          "minutes": 15
+        },
+        {
+          "slug": "cdns",
+          "title": "Content delivery networks",
+          "level": "core",
+          "status": "published",
+          "minutes": 12,
+          "questionIds": [
+            4065
+          ]
+        },
+        {
+          "slug": "hot-keys",
+          "title": "Hot keys and hot partitions",
+          "level": "advanced",
+          "status": "published",
+          "minutes": 12,
+          "questionIds": [
+            4054,
+            4071
+          ]
+        }
+      ]
+    },
+    {
+      "id": "databases",
+      "number": 4,
+      "title": "Databases and data modelling",
+      "dependsOn": [
+        "orientation",
+        "scalability"
+      ],
+      "summary": "Where the data lives, how it is found, and how it is copied and split.",
+      "lessons": [
+        {
+          "slug": "sql-vs-nosql",
+          "title": "SQL and NoSQL",
+          "level": "core",
+          "status": "published",
+          "minutes": 15
+        },
+        {
+          "slug": "indexing",
+          "title": "Indexing: B-trees and LSM trees",
+          "level": "core",
+          "status": "published",
+          "minutes": 15
+        },
+        {
+          "slug": "transactions-and-isolation",
+          "title": "Transactions and isolation levels",
+          "level": "core",
+          "status": "published",
+          "minutes": 20,
+          "questionIds": [
+            4049,
+            4053,
+            4068
+          ]
+        },
+        {
+          "slug": "data-modelling",
+          "title": "Data modelling and denormalisation",
+          "level": "core",
+          "status": "published",
+          "minutes": 15
+        },
+        {
+          "slug": "replication",
+          "title": "Replication",
+          "level": "core",
+          "status": "published",
+          "minutes": 20,
+          "questionIds": [
+            4055
+          ]
+        },
+        {
+          "slug": "sharding-and-partitioning",
+          "title": "Sharding and partitioning",
+          "level": "core",
+          "status": "published",
+          "minutes": 20,
+          "questionIds": [
+            4034,
+            4055
+          ]
+        }
+      ]
+    },
+    {
+      "id": "distributed-systems",
+      "number": 5,
+      "title": "Distributed systems",
+      "dependsOn": [
+        "databases"
+      ],
+      "summary": "What changes when the work runs on many machines that can fail independently.",
+      "lessons": [
+        {
+          "slug": "partial-failure",
+          "title": "Partial failure and unreliable networks",
+          "level": "core",
+          "status": "published",
+          "minutes": 20
+        },
+        {
+          "slug": "time-and-clocks",
+          "title": "Time, clocks and ordering",
+          "level": "core",
+          "status": "published",
+          "minutes": 15
+        },
+        {
+          "slug": "consistent-hashing",
+          "title": "Consistent hashing",
+          "level": "core",
+          "status": "published",
+          "minutes": 20,
+          "questionIds": [
+            4034,
+            4055,
+            4074
+          ]
+        },
+        {
+          "slug": "gossip-and-failure-detection",
+          "title": "Gossip and failure detection",
+          "level": "core",
+          "status": "published",
+          "minutes": 15,
+          "questionIds": [
+            4060
+          ]
+        },
+        {
+          "slug": "leader-election",
+          "title": "Leader election, leases and fencing",
+          "level": "core",
+          "status": "published",
+          "minutes": 15,
+          "questionIds": [
+            4044,
+            4055
+          ]
+        },
+        {
+          "slug": "geospatial-indexing",
+          "title": "Geospatial indexing",
+          "level": "core",
+          "status": "published",
+          "minutes": 15,
+          "questionIds": [
+            4046,
+            4048,
+            4059,
+            4061
+          ]
+        }
+      ]
+    },
+    {
+      "id": "consistency",
+      "number": 6,
+      "title": "Consistency and consensus",
+      "dependsOn": [
+        "databases",
+        "distributed-systems"
+      ],
+      "summary": "How copies of the data agree, and what you give up for it.",
+      "lessons": [
+        {
+          "slug": "cap-and-pacelc",
+          "title": "CAP and PACELC",
+          "level": "core",
+          "status": "published",
+          "minutes": 15
+        },
+        {
+          "slug": "consistency-models",
+          "title": "Consistency models",
+          "level": "core",
+          "status": "published",
+          "minutes": 15
+        },
+        {
+          "slug": "quorums",
+          "title": "Quorums and tunable consistency",
+          "level": "core",
+          "status": "published",
+          "minutes": 15
+        },
+        {
+          "slug": "raft-and-paxos",
+          "title": "Consensus: Raft and Paxos",
+          "level": "advanced",
+          "status": "published",
+          "minutes": 20
+        },
+        {
+          "slug": "two-phase-commit-and-sagas",
+          "title": "Distributed transactions: 2PC and sagas",
+          "level": "core",
+          "status": "published",
+          "minutes": 15,
+          "questionIds": [
+            4053,
+            4068
+          ]
+        },
+        {
+          "slug": "crdt-and-ot",
+          "title": "CRDTs and operational transformation",
+          "level": "advanced",
+          "status": "published",
+          "minutes": 20,
+          "questionIds": [
+            4058
+          ]
+        }
+      ]
+    },
+    {
+      "id": "messaging",
+      "number": 7,
+      "title": "Messaging and event-driven architecture",
+      "dependsOn": [
+        "distributed-systems",
+        "consistency"
+      ],
+      "summary": "Decoupling producers from consumers with queues and logs.",
+      "lessons": [
+        {
+          "slug": "queues-vs-logs",
+          "title": "Message queues and logs",
+          "level": "core",
+          "status": "published",
+          "minutes": 20,
+          "questionIds": [
+            4033,
+            4039
+          ]
+        },
+        {
+          "slug": "delivery-semantics",
+          "title": "Delivery semantics: at-most, at-least and exactly once",
+          "level": "core",
+          "status": "published",
+          "minutes": 15,
+          "questionIds": [
+            4039,
+            4045
+          ]
+        },
+        {
+          "slug": "pub-sub",
+          "title": "Publish and subscribe",
+          "level": "core",
+          "status": "published",
+          "minutes": 12,
+          "questionIds": [
+            4045,
+            4051
+          ]
+        },
+        {
+          "slug": "stream-processing",
+          "title": "Stream processing and windows",
+          "level": "core",
+          "status": "published",
+          "minutes": 15,
+          "questionIds": [
+            4033,
+            4035,
+            4040,
+            4046
+          ]
+        },
+        {
+          "slug": "backpressure",
+          "title": "Backpressure and load shedding",
+          "level": "core",
+          "status": "published",
+          "minutes": 12,
+          "questionIds": [
+            4033,
+            4039
+          ]
+        },
+        {
+          "slug": "outbox-and-cdc",
+          "title": "The outbox pattern and change data capture",
+          "level": "advanced",
+          "status": "published",
+          "minutes": 15
+        }
+      ]
+    },
+    {
+      "id": "reliability",
+      "number": 8,
+      "title": "Reliability and fault tolerance",
+      "dependsOn": [
+        "networking",
+        "caching-and-cdns",
+        "messaging"
+      ],
+      "summary": "Staying up, and staying correct, when parts misbehave.",
+      "lessons": [
+        {
+          "slug": "rate-limiting",
+          "title": "Rate limiting",
+          "level": "core",
+          "status": "published",
+          "minutes": 20,
+          "questionIds": [
+            4036,
+            4045,
+            4056,
+            4063,
+            4069,
+            4073
+          ]
+        },
+        {
+          "slug": "retries-and-backoff",
+          "title": "Retries, timeouts and backoff",
+          "level": "core",
+          "status": "published",
+          "minutes": 15
+        },
+        {
+          "slug": "circuit-breakers-and-bulkheads",
+          "title": "Circuit breakers and bulkheads",
+          "level": "core",
+          "status": "published",
+          "minutes": 15
+        },
+        {
+          "slug": "idempotency",
+          "title": "Designing idempotent operations",
+          "level": "core",
+          "status": "published",
+          "minutes": 12,
+          "questionIds": [
+            4053,
+            4068
+          ]
+        },
+        {
+          "slug": "graceful-degradation",
+          "title": "Graceful degradation and fallbacks",
+          "level": "core",
+          "status": "published",
+          "minutes": 12
+        },
+        {
+          "slug": "multi-region-and-dr",
+          "title": "Multi-region design and disaster recovery",
+          "level": "advanced",
+          "status": "published",
+          "minutes": 20
+        }
+      ]
+    },
+    {
+      "id": "storage-and-search",
+      "number": 9,
+      "title": "Storage and search systems",
+      "dependsOn": [
+        "databases",
+        "messaging"
+      ],
+      "summary": "Files, indexes and approximate data structures for very large data.",
+      "lessons": [
+        {
+          "slug": "object-storage",
+          "title": "Object storage",
+          "level": "core",
+          "status": "published",
+          "minutes": 15,
+          "questionIds": [
+            4043,
+            4064,
+            4066,
+            4072
+          ]
+        },
+        {
+          "slug": "blob-plus-metadata",
+          "title": "Blob plus metadata and chunking",
+          "level": "core",
+          "status": "published",
+          "minutes": 15,
+          "questionIds": [
+            4043,
+            4066
+          ]
+        },
+        {
+          "slug": "inverted-index-and-search",
+          "title": "Inverted indexes and search",
+          "level": "core",
+          "status": "published",
+          "minutes": 20,
+          "questionIds": [
+            4059,
+            4075
+          ]
+        },
+        {
+          "slug": "autocomplete",
+          "title": "Autocomplete and typeahead",
+          "level": "core",
+          "status": "published",
+          "minutes": 15
+        },
+        {
+          "slug": "probabilistic-structures",
+          "title": "Probabilistic data structures",
+          "level": "advanced",
+          "status": "published",
+          "minutes": 20,
+          "questionIds": [
+            4035,
+            4042,
+            4070
+          ]
+        },
+        {
+          "slug": "time-series-and-olap",
+          "title": "Time-series, OLAP and data pipelines",
+          "level": "core",
+          "status": "published",
+          "minutes": 15,
+          "questionIds": [
+            4032,
+            4037,
+            4040
+          ]
+        }
+      ]
+    },
+    {
+      "id": "security-and-observability",
+      "number": 10,
+      "title": "Security and observability",
+      "dependsOn": [
+        "networking",
+        "reliability"
+      ],
+      "summary": "Keeping the system safe, and being able to see inside it.",
+      "lessons": [
+        {
+          "slug": "sessions-jwt-oauth",
+          "title": "Sessions, tokens and OAuth",
+          "level": "core",
+          "status": "published",
+          "minutes": 20,
+          "questionIds": [
+            4056
+          ]
+        },
+        {
+          "slug": "authorization",
+          "title": "Authorisation: RBAC, ABAC and access control",
+          "level": "core",
+          "status": "published",
+          "minutes": 15,
+          "questionIds": [
+            4056,
+            4047
+          ]
+        },
+        {
+          "slug": "encryption-and-secrets",
+          "title": "Encryption, keys and secrets",
+          "level": "core",
+          "status": "published",
+          "minutes": 15
+        },
+        {
+          "slug": "abuse-and-fraud",
+          "title": "Abuse, bots and fraud defence",
+          "level": "advanced",
+          "status": "published",
+          "minutes": 15
+        },
+        {
+          "slug": "metrics-logs-traces",
+          "title": "Metrics, logs and traces",
+          "level": "core",
+          "status": "published",
+          "minutes": 20,
+          "questionIds": [
+            4032,
+            4037,
+            4060,
+            4062
+          ]
+        },
+        {
+          "slug": "slos-and-alerting",
+          "title": "SLIs, SLOs and alerting",
+          "level": "core",
+          "status": "published",
+          "minutes": 15,
+          "questionIds": [
+            4060,
+            4067
+          ]
+        }
+      ]
+    },
+    {
+      "id": "interview-framework",
+      "number": 11,
+      "title": "The system design interview framework",
+      "dependsOn": [
+        "orientation",
+        "security-and-observability"
+      ],
+      "summary": "A repeatable way to run the 45 minutes.",
+      "lessons": [
+        {
+          "slug": "interview-steps",
+          "title": "A framework for the interview",
+          "level": "core",
+          "status": "published",
+          "minutes": 15
+        },
+        {
+          "slug": "clarifying-requirements",
+          "title": "Clarifying requirements",
+          "level": "core",
+          "status": "published",
+          "minutes": 12
+        },
+        {
+          "slug": "api-and-data-model",
+          "title": "Sketching the API and data model",
+          "level": "core",
+          "status": "published",
+          "minutes": 12
+        },
+        {
+          "slug": "deep-dives",
+          "title": "Going deep: bottlenecks, scaling and failure",
+          "level": "core",
+          "status": "published",
+          "minutes": 15
+        },
+        {
+          "slug": "trade-off-vocabulary",
+          "title": "The vocabulary of trade-offs",
+          "level": "core",
+          "status": "published",
+          "minutes": 12
+        },
+        {
+          "slug": "common-mistakes",
+          "title": "Common mistakes and how to practise",
+          "level": "core",
+          "status": "published",
+          "minutes": 12
+        }
+      ]
+    },
+    {
+      "id": "walkthroughs",
+      "number": 12,
+      "title": "Complete architecture walkthroughs",
+      "dependsOn": [
+        "interview-framework"
+      ],
+      "summary": "Whole designs assembled from the lessons above, each linked to the practice questions.",
+      "lessons": [
+        {
+          "slug": "walkthrough-url-shortener",
+          "title": "Walkthrough: a URL shortener",
+          "level": "core",
+          "status": "published",
+          "minutes": 20
+        },
+        {
+          "slug": "walkthrough-rate-limiter",
+          "title": "Walkthrough: a distributed rate limiter",
+          "level": "core",
+          "status": "published",
+          "minutes": 20,
+          "questionIds": [
+            4036,
+            4047,
+            4063
+          ]
+        },
+        {
+          "slug": "walkthrough-key-value-store",
+          "title": "Walkthrough: a distributed key-value store",
+          "level": "core",
+          "status": "published",
+          "minutes": 25,
+          "questionIds": [
+            4034,
+            4055
+          ]
+        },
+        {
+          "slug": "walkthrough-news-feed",
+          "title": "Walkthrough: a news feed",
+          "level": "core",
+          "status": "published",
+          "minutes": 22,
+          "questionIds": [
+            4071,
+            4076
+          ]
+        },
+        {
+          "slug": "walkthrough-chat",
+          "title": "Walkthrough: a chat system",
+          "level": "core",
+          "status": "published",
+          "minutes": 22,
+          "questionIds": [
+            4069
+          ]
+        },
+        {
+          "slug": "walkthrough-notifications",
+          "title": "Walkthrough: a notification service",
+          "level": "core",
+          "status": "published",
+          "minutes": 20,
+          "questionIds": [
+            4045,
+            4051,
+            4067
+          ]
+        }
+      ]
+    }
+  ]
+}

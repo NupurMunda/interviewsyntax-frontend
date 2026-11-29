@@ -1,0 +1,96 @@
+{
+  "slug": "crdt-and-ot",
+  "title": "CRDTs and operational transformation",
+  "module": "consistency",
+  "level": "advanced",
+  "minutes": 20,
+  "written": "2026-11-29",
+  "summary": "Letting many people edit the same data at once, including offline, and merging the results without losing anyone's changes.",
+  "prerequisites": ["time-and-clocks", "consistency-models"],
+  "objectives": [
+    "Explain why concurrent edits to shared data need a merge strategy.",
+    "Describe CRDTs, their convergence property, and common types: counters, sets and sequences.",
+    "Describe operational transformation (OT) and how it differs from CRDTs.",
+    "Compare the approaches for collaborative editing, and know their costs."
+  ],
+  "problem": [
+    { "type": "p", "text": "In a shared document, two people type at the same time, or one edits offline on a plane. Each edit is applied locally first, for responsiveness, and sent to others later. When they meet, the edits were made against different versions. Applying them naively gives different results on different machines, or loses text." },
+    { "type": "p", "text": "We want every replica to **converge** to the same state, without locking the document and without a central server deciding every character." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 220, "alt": "Two users start with the text CAT. One inserts an S at the end and the other deletes the C. Applied in different orders without transformation or a convergent data type the results differ. With a CRDT or operational transformation both reach ATS.", "caption": "Concurrent edits must merge to the same result everywhere.",
+      "nodes": [
+        { "id": "s", "label": "Start: CAT", "x": 10, "y": 80, "w": 120 },
+        { "id": "a", "label": "User A", "sub": "adds S: CATS", "x": 210, "y": 20, "w": 150 },
+        { "id": "b", "label": "User B", "sub": "deletes C: AT", "x": 210, "y": 140, "w": 150 },
+        { "id": "m", "label": "Merge: ATS", "sub": "same on both", "x": 470, "y": 80, "w": 150, "kind": "ok" }
+      ],
+      "edges": [ { "from": "s", "to": "a" }, { "from": "s", "to": "b" }, { "from": "a", "to": "m" }, { "from": "b", "to": "m" } ] },
+    { "type": "h", "text": "CRDTs: conflict-free replicated data types" },
+    { "type": "p", "text": "A CRDT is a data structure designed so that **any order of delivering updates gives the same final state**. Replicas apply updates locally without coordination and merge with others later. The merge function is **commutative, associative and idempotent**, so duplicates, reordering and delays do not matter. This gives **strong eventual consistency**: replicas that have received the same updates are in the same state." },
+    { "type": "list", "items": [
+      "**G-Counter:** a counter that only grows. Each replica keeps its own count, and the value is the sum. The merge takes the maximum per replica.",
+      "**PN-Counter:** two G-Counters, one for increments and one for decrements.",
+      "**G-Set and OR-Set:** sets where elements can be added, and (for the observed-remove set) removed, by tagging each add with a unique id so a remove cancels only the adds it has seen.",
+      "**Sequences (text):** each character gets a unique, ordered identifier (for example a fractional position plus the author's id) so inserts commute, and deletes leave a marker (tombstone). Examples: RGA, Logoot, and the algorithms in Yjs and Automerge."
+    ] },
+    { "type": "h", "text": "Operational transformation" },
+    { "type": "p", "text": "OT keeps the document as plain data and a stream of **operations** (insert at position 3, delete at position 1). When an operation made against an older version meets others that have been applied, it is **transformed** so its position and meaning are adjusted. For example, an insert at position 3 becomes position 2 if another user already deleted a character before it. A central server usually orders the operations. OT powered Google Docs for years. It is efficient in memory, but the transformation functions are hard to get right, especially for peer-to-peer use." },
+    { "type": "h", "text": "Choosing" },
+    { "type": "list", "items": [
+      "**CRDTs:** no central server is needed, work offline and peer to peer, and are simpler to reason about for correctness. Costs: metadata (identifiers, tombstones) can grow, so documents need compaction.",
+      "**OT:** leaner documents, and mature in server-centred products. Costs: complex transformation logic, and reliance on a central ordering service.",
+      "For simple things (counters, likes, sets), CRDTs are small and easy, and a good fit for AP databases."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**A like counter and a shared to-do list** replicated across data centres that may be partitioned." },
+    { "type": "steps", "items": [
+      "**Likes** use a G-Counter. Europe has `{eu: 120, us: 0}`, the US has `{eu: 0, us: 85}`. Each side keeps counting during a partition. When they reconnect they merge by taking the maximum per entry, giving `{eu: 120, us: 85}` and a total of 205. No increment is lost, and merging twice changes nothing.",
+      "**To-do list** uses an OR-Set. On one side, 'buy milk' is removed. On the other, someone re-adds 'buy milk' at the same time. Each add has a unique tag, and the remove only cancels the tags it saw, so the re-add survives. After merge, 'buy milk' is present, which matches the intent of the later add.",
+      "A naive last-write-wins register would pick one side's whole list and discard the other's changes."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "CRDTs", "gain": "No coordination, offline-friendly, guaranteed convergence.", "cost": "Metadata overhead and a limited set of data types with defined merge semantics." },
+    { "choice": "Operational transformation", "gain": "Compact documents and mature server-based designs.", "cost": "Hard-to-verify transformation functions and a central server." },
+    { "choice": "Last-write-wins", "gain": "Trivial.", "cost": "Silently loses concurrent edits." },
+    { "choice": "Locking", "gain": "No conflicts.", "cost": "Blocks collaboration and fails offline." }
+  ],
+  "failures": [
+    { "scenario": "Tombstone growth", "impact": "Deleted items stay as markers, so documents grow without bound.", "mitigation": "Garbage-collect tombstones once all replicas have seen the deletion, or snapshot and compact." },
+    { "scenario": "Merge result surprises users", "impact": "Concurrent edits converge, but not to what either user intended, such as interleaved words.", "mitigation": "Choose structures that preserve intent (character grouping), and show conflicts or history." },
+    { "scenario": "Wrong transformation function", "impact": "Replicas diverge permanently under rare operation orderings.", "mitigation": "Use well-tested libraries, property-based tests and randomised multi-client tests." },
+    { "scenario": "Semantic conflicts", "impact": "Two valid edits together break an application rule (for example, two people each remove the last admin).", "mitigation": "Keep invariants that need coordination outside the CRDT, with a consensus or server check." }
+  ],
+  "realWorld": [
+    { "tech": "Google Docs", "usage": "Collaborative editing based on operational transformation with a central server." },
+    { "tech": "Figma, Yjs and Automerge", "usage": "CRDT-based approaches for design and document collaboration, including offline and peer to peer." },
+    { "tech": "Riak, Redis Enterprise and Azure Cosmos DB", "usage": "Offer CRDT data types such as counters and sets for multi-region writes." }
+  ],
+  "interview": {
+    "expect": [
+      "How would you design collaborative editing?",
+      "How do you merge concurrent updates in a multi-region database?",
+      "What is a CRDT?"
+    ],
+    "listenFor": [
+      "You explain convergence without coordination.",
+      "You can give a concrete CRDT such as a G-Counter or OR-Set.",
+      "You discuss metadata growth and the invariants a CRDT cannot enforce."
+    ]
+  },
+  "quiz": [
+    { "q": "Two replicas of a G-Counter hold {a:5, b:2} and {a:4, b:6}. What is the merged state?", "choices": ["{a:5, b:6}", "{a:9, b:8}", "{a:4, b:2}", "{a:5, b:2}"], "answer": 0, "why": "The merge takes the per-replica maximum: a is max(5,4) = 5 and b is max(2,6) = 6. Merging again changes nothing, so it is idempotent." },
+    { "q": "Which property lets CRDT replicas apply updates in any order and still agree?", "choices": ["Merging is commutative, associative and idempotent", "A central server orders updates", "All replicas share a clock", "Updates are locked"], "answer": 0, "why": "If order, grouping and duplication do not change the result, all replicas with the same updates reach the same state." },
+    { "q": "What is a main difference between OT and CRDTs?", "choices": ["OT transforms operations against concurrent ones, usually with a central server, while CRDTs make the data structure itself merge", "OT has no operations", "CRDTs need locks", "There is none"], "answer": 0, "why": "OT adjusts incoming operations, relying on ordering. CRDTs build convergence into the data type." },
+    { "q": "Why do sequence CRDTs often keep tombstones?", "choices": ["To save space", "A delete must still be recognised, and positions of other characters must stay stable", "To allow locking", "Because of TTLs"], "answer": 1, "why": "Removing an element entirely would make concurrent inserts relative to it ambiguous, so a marker stays until it is safe to compact." }
+  ],
+  "related": { "concepts": ["CRDT", "operational transformation", "collaborative editing"] },
+  "references": [
+    { "title": "Shapiro et al., Conflict-free replicated data types (2011)", "url": "https://inria.hal.science/inria-00609399v1/document", "note": "the foundational paper", "checked": "2026-11-29" },
+    { "title": "crdt.tech: Resources on CRDTs", "url": "https://crdt.tech/", "note": "papers, libraries and tutorials", "checked": "2026-11-29" },
+    { "title": "Ellis and Gibbs, Concurrency control in groupware systems (OT)", "url": "https://dl.acm.org/doi/10.1145/66926.66963", "note": "the origin of operational transformation", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

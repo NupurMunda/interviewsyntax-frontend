@@ -1,0 +1,100 @@
+{
+  "slug": "inverted-index-and-search",
+  "title": "Inverted indexes and search",
+  "module": "storage-and-search",
+  "level": "core",
+  "minutes": 20,
+  "written": "2026-11-30",
+  "summary": "How full-text search works: tokenising, the inverted index, ranking with TF-IDF and BM25, and distributing an index across shards.",
+  "prerequisites": ["indexing", "sharding-and-partitioning"],
+  "objectives": [
+    "Explain why a normal database index cannot do full-text search well.",
+    "Describe the analysis pipeline and the inverted index structure.",
+    "Explain ranking with TF-IDF and BM25 at an intuitive level.",
+    "Describe a distributed search cluster: shards, replicas, scatter-gather and near-real-time indexing."
+  ],
+  "problem": [
+    { "type": "p", "text": "'Find documents about **red running shoes**' means matching words anywhere in text, ordering results by relevance, and doing it across millions of documents in tens of milliseconds. A `LIKE '%shoes%'` query scans every row and cannot rank. We need an index designed around **words**, not rows." },
+    { "type": "p", "text": "Search also differs from a database lookup in that there is rarely one right answer. The result is a **ranked list**, so relevance scoring is as important as matching." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 230, "alt": "Documents are broken into terms. The inverted index maps each term to the list of documents containing it. A query for two terms looks up both lists and intersects them, then ranks the results.", "caption": "Term to documents, the reverse of the document to terms you start with.",
+      "nodes": [
+        { "id": "d", "label": "Documents", "sub": "1: red shoes  2: red hat  3: blue shoes", "x": 10, "y": 20, "w": 300, "h": 54 },
+        { "id": "i", "label": "Inverted index", "sub": "red: 1,2   shoes: 1,3   hat: 2   blue: 3", "x": 10, "y": 150, "w": 330, "h": 54, "kind": "accent" },
+        { "id": "q", "label": "Query: red shoes", "sub": "intersect: document 1", "x": 400, "y": 85, "w": 220, "h": 54, "kind": "ok" }
+      ],
+      "edges": [ { "from": "d", "to": "i", "label": "analyse" }, { "from": "i", "to": "q" } ] },
+    { "type": "h", "text": "Analysis" },
+    { "type": "p", "text": "Before indexing, text is turned into **terms**: split into tokens, lower-cased, stripped of punctuation, optionally with **stop words** removed (the, a), **stemming** or lemmatisation (running, runs → run), and synonyms or accents handled. The **same** analysis is applied to queries, or terms will not match." },
+    { "type": "h", "text": "The inverted index" },
+    { "type": "p", "text": "A dictionary of terms, each pointing to a **posting list**: the sorted ids of documents containing it, often with the term's frequency and positions. A query for `red shoes` fetches two posting lists and **intersects** them, which is fast since both are sorted (merge, skip pointers). Phrase queries use positions. `OR` unions the lists. Lists are compressed (delta encoding of ids) so they fit in memory and are fast to scan." },
+    { "type": "h", "text": "Ranking" },
+    { "type": "list", "items": [
+      "**Term frequency (TF):** a document mentioning 'shoes' ten times is probably more about shoes.",
+      "**Inverse document frequency (IDF):** rare terms are more informative. 'the' appears everywhere and tells you nothing. 'ultramarathon' is a strong signal.",
+      "**TF-IDF** multiplies these. **BM25**, the modern default, refines it: term frequency saturates (the tenth occurrence adds little) and long documents are normalised.",
+      "Real systems add other signals: field boosts (title over body), freshness, popularity, personalisation, and learning-to-rank models, usually applied to the top few hundred candidates."
+    ] },
+    { "type": "h", "text": "A distributed search cluster" },
+    { "type": "list", "items": [
+      "**Shards:** the index is split into shards by document id (a hash). Each shard is a complete small index.",
+      "**Replicas:** copies of each shard for availability and read throughput.",
+      "**Scatter-gather:** a query goes to one copy of every shard, each returns its top N with scores, and a coordinator merges them into the global top N.",
+      "**Immutable segments:** new documents are written into small immutable index segments, merged in the background (like LSM). A **refresh** (typically about every second) makes new documents searchable, so search is **near real time**, not instant.",
+      "**Source of truth:** the search index is a **derived** copy of data in the primary database, kept in sync by events or change data capture. It can be rebuilt."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**Product search** for a shop with 20 million products." },
+    { "type": "steps", "items": [
+      "Product titles and descriptions are analysed (lower-cased, stemmed) and indexed into 10 shards, each with 2 replicas.",
+      "A user searches `red running shoes`. The coordinator sends the query to 10 shards. Each finds products containing all three terms (or scored higher for more), ranks them with BM25 with the title boosted 3× over the description, and returns its top 20.",
+      "The coordinator merges 200 candidates, applies a business rule that pushes in-stock items up, and returns the top 20 in about 50 ms.",
+      "When a seller changes a price, the database emits a change event. A consumer updates the document in the search index, and it is visible after the next refresh (about a second).",
+      "If the index is corrupted or the analysis changes, the team rebuilds a new index from the database and swaps it in using an alias, with no downtime."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Inverted index", "gain": "Fast text search and relevance ranking.", "cost": "Extra storage, an extra system, and slightly stale data." },
+    { "choice": "More shards", "gain": "Parallelism and capacity.", "cost": "More overhead per query, with more partial results to merge." },
+    { "choice": "Aggressive analysis (stemming, synonyms)", "gain": "Higher recall (finds more).", "cost": "Lower precision, with some surprising matches." },
+    { "choice": "Frequent refresh", "gain": "Fresher results.", "cost": "More small segments and indexing overhead." }
+  ],
+  "failures": [
+    { "scenario": "Index out of sync with the database", "impact": "Search shows deleted or outdated items.", "mitigation": "Event-driven updates with retries, periodic reconciliation and the ability to rebuild." },
+    { "scenario": "Mismatched analysis at index and query time", "impact": "Queries do not match documents that obviously contain the words.", "mitigation": "Share analyzers and version them with the index." },
+    { "scenario": "Deep pagination", "impact": "Asking for page 1,000 forces every shard to compute and return thousands of results.", "mitigation": "Limit depth, or use search-after cursors." },
+    { "scenario": "Hot shard or heavy query", "impact": "A single expensive query or skewed shard slows the whole scatter-gather.", "mitigation": "Query timeouts, caching and balanced sharding." }
+  ],
+  "realWorld": [
+    { "tech": "Apache Lucene", "usage": "The library at the core of Elasticsearch, OpenSearch and Solr." },
+    { "tech": "Elasticsearch and OpenSearch", "usage": "Distributed search with shards, replicas, analysers and BM25 by default." },
+    { "tech": "Google Search", "usage": "The same ideas at web scale, with many more ranking signals and a sharded, replicated index." }
+  ],
+  "interview": {
+    "expect": [
+      "How does full-text search work?",
+      "How would you add search to this system?",
+      "How do you keep the search index consistent with the database?"
+    ],
+    "listenFor": [
+      "You describe the inverted index and posting-list intersection.",
+      "You explain ranking signals beyond matching.",
+      "You treat the index as a derived store with a sync strategy."
+    ]
+  },
+  "quiz": [
+    { "q": "What does an inverted index map?", "choices": ["Terms to the documents that contain them","Documents to terms","Users to queries","Shards to replicas"], "answer": 0, "why": "Each term points to a posting list of document ids, so queries look up terms instead of scanning documents." },
+    { "q": "Why does IDF down-weight common words such as 'the'?", "choices": ["They are short","They are slow","They are stop words by law","Words found in nearly every document carry little information for ranking"], "answer": 3, "why": "A term that appears everywhere does not distinguish relevant documents from irrelevant ones." },
+    { "q": "How does a distributed query get the global top 10?", "choices": ["Asks one shard only","Each shard returns its top results and a coordinator merges them","Copies all data to one node","Uses DNS"], "answer": 1, "why": "Scatter-gather: every shard scores its documents, returns candidates, and the coordinator merges and re-ranks." },
+    { "q": "Why must queries use the same analysis as indexing?", "choices": ["To save memory","To avoid shards","Otherwise the query terms will not match the indexed terms","For encryption"], "answer": 2, "why": "If documents were stemmed and lower-cased but queries were not, 'Running' would never match the indexed 'run'." }
+  ],
+  "related": { "concepts": ["inverted index", "BM25", "Elasticsearch"] },
+  "references": [
+    { "title": "Elasticsearch documentation: Text analysis", "url": "https://www.elastic.co/guide/en/elasticsearch/reference/current/analysis.html", "note": "tokenising and normalising text for an inverted index", "checked": "2026-11-30" },
+    { "title": "Elasticsearch guide: Text analysis", "url": "https://www.elastic.co/guide/en/elasticsearch/reference/current/analysis.html", "note": "tokenisers, filters and analysers", "checked": "2026-11-30" },
+    { "title": "Robertson and Zaragoza, The probabilistic relevance framework: BM25 and beyond", "url": "https://www.staff.city.ac.uk/~sbrp622/papers/foundations_bm25_review.pdf", "note": "the ranking function's origin", "checked": "2026-11-30" }
+  ],
+  "video": null
+}

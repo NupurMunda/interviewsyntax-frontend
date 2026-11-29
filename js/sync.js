@@ -14,15 +14,16 @@ const SETTLE_MS = 2500;
 
 const progressKey = (type, id) => `p:${type}:${id}`;
 const companyKey = (slug) => `c:${slug}`;
+const lessonKey = (slug) => `l:${slug}`; // a lesson of the Foundations course; same three statuses as a question
 
-export const keys = { progress: progressKey, company: companyKey };
+export const keys = { progress: progressKey, company: companyKey, lesson: lessonKey };
 
 function parseKey(key) {
   const [kind, a, b] = key.split(':');
   return kind === 'p' ? { kind, type: a, id: Number(b) } : { kind, slug: a };
 }
 
-const DEFAULTS = { p: 'none', c: false };
+const DEFAULTS = { p: 'none', c: false, l: 'none' };
 
 export function createSync({
   fetchImpl = (...args) => fetch(...args),
@@ -100,10 +101,11 @@ export function createSync({
   const requestFor = (key, entry) => {
     const k = parseKey(key);
     if (k.kind === 'p') return { url: '/me/progress', body: { type: k.type, id: k.id, status: entry.value, baseRev: entry.baseRev, opId: entry.opId } };
+    if (k.kind === 'l') return { url: `/me/lessons/${encodeURIComponent(k.slug)}`, body: { status: entry.value, baseRev: entry.baseRev, opId: entry.opId } };
     return { url: `/me/companies/${encodeURIComponent(k.slug)}`, body: { tracked: entry.value, baseRev: entry.baseRev, opId: entry.opId } };
   };
 
-  const valueFrom = (key, data) => (key.startsWith('p:') ? (data.status ?? 'none') : Boolean(data.tracked));
+  const valueFrom = (key, data) => (key.startsWith('p:') || key.startsWith('l:') ? (data.status ?? 'none') : Boolean(data.tracked));
 
   function scheduleRetry(seconds) {
     if (timer) return;
@@ -185,11 +187,16 @@ export function createSync({
     const forRef = ref;
     touched = new Set();
     try {
-      const [progress, companies] = await Promise.all([getJson('/me/progress'), getJson('/me/companies')]);
+      // Course progress is the newest part of the service. If only that part is unavailable (for example the service is a version behind),
+      // questions and companies must still load, so it is optional here: null keeps whatever lesson state this device already knows.
+      const optional = (url) => getJson(url).catch((error) => { if (error.status === 401) throw error; return null; });
+      const [progress, companies, lessons] = await Promise.all([getJson('/me/progress'), getJson('/me/companies'), optional('/me/lessons')]);
       if (ref !== forRef) return;
       const fresh = new Map();
       for (const p of progress) fresh.set(progressKey(p.type, p.id), { value: p.status, rev: p.rev });
       for (const c of companies) fresh.set(companyKey(c.slug), { value: Boolean(c.tracked), rev: c.rev });
+      if (lessons) for (const l of lessons) fresh.set(lessonKey(l.slug), { value: l.status, rev: l.rev });
+      else for (const [key, known] of items) if (key.startsWith('l:')) fresh.set(key, known);
       // A write that finished while we were fetching is newer than this snapshot: keep what we know for those keys.
       for (const key of touched) { const mine = items.get(key); if (mine) fresh.set(key, mine); }
       items = fresh;
@@ -224,6 +231,8 @@ export function createSync({
     },
 
     isReady: () => ready && !authLost,
+    // The server's state has been fetched at least once for this account (a saved copy alone is not enough to decide things from).
+    isLoaded: () => loaded && !authLost,
     get(key) {
       const e = entries.get(key);
       const i = items.get(key);

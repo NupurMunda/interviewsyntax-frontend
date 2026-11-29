@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "npx netlify-cli dev",
+    "dev:local": "node scripts/dev-local.mjs",
+    "dev:local:signed-in": "node scripts/dev-local-signed-in.mjs",
     "test": "node --test",
     "test:e2e": "playwright test",
     "test:e2e:real": "playwright test -c playwright.real.config.mjs"

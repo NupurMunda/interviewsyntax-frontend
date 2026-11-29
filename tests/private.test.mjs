@@ -51,6 +51,7 @@ describe('routes and methods', () => {
     ['POST', '/auth/logout', '/v1/auth/logout'], ['POST', '/auth/reauth', '/v1/auth/reauth'],
     ['GET', '/me', '/v1/me'], ['DELETE', '/me', '/v1/me'], ['GET', '/me/progress', '/v1/me/progress'], ['PUT', '/me/progress', '/v1/me/progress'],
     ['GET', '/me/companies', '/v1/me/companies'], ['PUT', '/me/companies/acme-corp', '/v1/me/companies/acme-corp'], ['GET', '/me/dashboard', '/v1/me/dashboard'], ['GET', '/me/marks', '/v1/me/marks'],
+    ['GET', '/me/lessons', '/v1/me/lessons'], ['PUT', '/me/lessons/caching', '/v1/me/lessons/caching'],
   ];
   it('maps each allowed route to its Worker path, and nothing else', async () => {
     for (const [method, path, upstream] of ok) {
@@ -64,7 +65,7 @@ describe('routes and methods', () => {
   });
 
   it('answers 404 for every other path, including look-alikes, traversal and public API paths', async () => {
-    for (const path of ['/', '/auth', '/auth/', '/auth/other', '/auth/google/', '/Auth/google', '/me/', '/me/other', '/me/progress/extra', '/mex', '/me/companies/Bad_Slug',
+    for (const path of ['/', '/auth', '/auth/', '/auth/other', '/auth/google/', '/Auth/google', '/me/', '/me/other', '/me/progress/extra', '/me/lessons/', '/me/lessons/Bad_Slug', '/me/lessons/a/b', '/mex', '/me/companies/Bad_Slug',
       '/me/companies/UPPER', '/me/companies/', '/me/companies/a/b', '/me//progress', '/me/progress%2Fx', '/api/v1/me', '/v1/me', '/admin', '/auth/callback/x']) {
       const res = await call(path, { headers: { cookie: SID } });
       assert.equal(res.status, 404, path);

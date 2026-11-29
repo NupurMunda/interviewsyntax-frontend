@@ -1,0 +1,101 @@
+{
+  "slug": "invalidation-and-stampedes",
+  "title": "Invalidation and cache stampedes",
+  "module": "caching-and-cdns",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-29",
+  "summary": "Keeping cached data correct, and surviving the moment when a popular entry disappears and everyone asks for it at once.",
+  "prerequisites": ["cache-patterns", "eviction-and-ttl"],
+  "objectives": [
+    "Compare TTL expiry, explicit invalidation, versioned keys and event-driven invalidation.",
+    "Explain a cache stampede (thundering herd) and why it can take a database down.",
+    "Apply mitigations: request coalescing, locks, early refresh, jitter and serving stale.",
+    "Explain cache penetration with missing keys and how negative caching and filters help."
+  ],
+  "problem": [
+    { "type": "p", "text": "There is a saying that the two hard things in computing are naming things and cache invalidation. A cache is a copy, and copies go stale. You need a way to remove or replace them when the source changes, and a plan for what happens when many requests find a popular entry missing at the same moment." },
+    { "type": "p", "text": "A **stampede** happens when a hot entry expires and hundreds of requests all miss together, all go to the database for the same data, and overload it. The database slows, so the cache refill is slow, so more requests miss: a feedback loop." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 210, "alt": "A hot cache entry expires. Many clients miss at once and all send the same query to the database, which becomes overloaded. With request coalescing only one request reaches the database and the others wait for its result.", "caption": "Without protection, N misses become N database queries. With coalescing, they become one.",
+      "nodes": [
+        { "id": "c", "label": "Many clients", "x": 10, "y": 80, "w": 130 },
+        { "id": "ca", "label": "Cache", "sub": "entry expired", "x": 230, "y": 80, "w": 130, "kind": "bad" },
+        { "id": "co", "label": "Coalescer", "sub": "one fetch", "x": 410, "y": 20, "w": 130, "kind": "ok" },
+        { "id": "db", "label": "Database", "x": 410, "y": 140, "w": 130 }
+      ],
+      "edges": [ { "from": "c", "to": "ca" }, { "from": "ca", "to": "co", "label": "miss" }, { "from": "co", "to": "db", "label": "1 query" } ] },
+    { "type": "h", "text": "Keeping entries correct" },
+    { "type": "list", "items": [
+      "**TTL only:** simplest. Staleness is bounded by the TTL, and no coordination is needed.",
+      "**Explicit invalidation:** the writer deletes or updates the entry when data changes. Fresh, but every writer must remember, and multiple caches multiply the work.",
+      "**Versioned keys:** include a version in the key (`product:42:v17`). A change creates a new key, and old ones expire naturally. This avoids deleting anything, and is how static assets are cache-busted.",
+      "**Event-driven:** database changes (via a change-data-capture stream) publish events that invalidate or refresh caches, so writers do not have to know about caches."
+    ] },
+    { "type": "h", "text": "Preventing stampedes" },
+    { "type": "list", "items": [
+      "**Request coalescing (single flight):** among concurrent misses for one key, only one fetches, and the rest wait for its result.",
+      "**Lock or lease on refill:** the first miss takes a short lock and refreshes. Others wait briefly, or are served the stale value.",
+      "**Early (probabilistic) refresh:** refresh an entry slightly before it expires, with some randomness, so it rarely actually expires under load.",
+      "**Stale-while-revalidate:** keep serving the old value while one request fetches the new one in the background.",
+      "**TTL jitter:** spread expiries so many keys do not expire together."
+    ] },
+    { "type": "p", "text": "In the simulation, trigger the stampede and compare database reads with and without coalescing." },
+    { "type": "scene", "ref": "cache" },
+    { "type": "h", "text": "Penetration: asking for what does not exist" },
+    { "type": "p", "text": "Requests for keys that exist nowhere always miss the cache and always hit the database, whether from a bug or an attack. **Negative caching** stores 'not found' for a short time. A **Bloom filter** in front can reject keys that definitely do not exist, cheaply." }
+  ],
+  "example": [
+    { "type": "p", "text": "**A homepage's 'top products' list** is read 20,000 times a second and takes 800 ms to compute from the database. The cache entry has a 60 second TTL." },
+    { "type": "steps", "items": [
+      "At second 60 the entry expires. For the next 800 ms, about `20,000 × 0.8 = 16,000` requests miss and each starts the 800 ms query. The database collapses.",
+      "**Fix 1, single flight:** the first miss computes while 15,999 others wait for the same result. The database sees one query.",
+      "**Fix 2, stale-while-revalidate:** users get the 60-second-old list while one background job refreshes it, so no one waits at all.",
+      "**Fix 3, early refresh:** a background worker refreshes at second 50, so the entry never reaches expiry.",
+      "A deploy that clears the whole cache is also a stampede, so warm hot keys before shifting traffic."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Long TTLs", "gain": "Fewer misses and fewer stampedes.", "cost": "More stale data." },
+    { "choice": "Explicit invalidation", "gain": "Fresh data after a change.", "cost": "Every write path must invalidate correctly, and it fails silently when forgotten." },
+    { "choice": "Serving stale data", "gain": "Smooth load and no waiting.", "cost": "Users briefly see old values." },
+    { "choice": "Locks on refill", "gain": "One fetch per key.", "cost": "Waiters stall if the lock holder is slow or dies, so locks need timeouts." }
+  ],
+  "failures": [
+    { "scenario": "Stampede on a hot key", "impact": "A burst of identical queries overloads the database and the outage persists until the cache refills.", "mitigation": "Single flight, stale-while-revalidate, early refresh and jitter." },
+    { "scenario": "Whole cache flush or cold start", "impact": "All keys are missing at once, so the database takes the full load.", "mitigation": "Warm the cache before taking traffic, shift traffic gradually, and rate limit the origin." },
+    { "scenario": "Missing invalidation", "impact": "One code path updates data without clearing the cache, so users see stale data until the TTL.", "mitigation": "Centralise writes, use change events, and keep TTLs as a backstop." },
+    { "scenario": "Cache penetration", "impact": "Queries for non-existent keys bypass the cache and hammer the database.", "mitigation": "Negative caching with short TTLs, a Bloom filter and input validation." }
+  ],
+  "realWorld": [
+    { "tech": "Facebook leases (Scaling Memcache)", "usage": "Memcache hands out a lease to one client on a miss, so only that client refills the key, which prevents stampedes and stale sets." },
+    { "tech": "HTTP stale-while-revalidate", "usage": "A Cache-Control extension that lets caches and CDNs serve stale content while refreshing in the background." },
+    { "tech": "Go singleflight and similar libraries", "usage": "Collapse concurrent calls for the same key into one." }
+  ],
+  "interview": {
+    "expect": [
+      "How do you invalidate the cache when data changes?",
+      "What is a cache stampede and how do you prevent it?",
+      "What happens when a very popular key expires?"
+    ],
+    "listenFor": [
+      "You describe the feedback loop that makes stampedes self-sustaining.",
+      "You offer layered mitigations, not just one.",
+      "You consider cold starts and non-existent keys."
+    ]
+  },
+  "quiz": [
+    { "q": "What does request coalescing (single flight) do?", "choices": ["Compresses responses", "Lets one of many concurrent misses fetch the value while the others wait for its result", "Deletes the key", "Adds more replicas"], "answer": 1, "why": "It turns N simultaneous misses for the same key into one origin request." },
+    { "q": "What is stale-while-revalidate?", "choices": ["Serving the old value while a refresh happens in the background", "Deleting all stale keys", "Revalidating TLS", "A type of LRU"], "answer": 0, "why": "Users get an immediate (slightly old) response while one request fetches the new value, so there is no stampede." },
+    { "q": "Why use versioned cache keys?", "choices": ["They are shorter", "A change creates a new key, so nothing has to be deleted and old keys simply expire", "They avoid TTLs entirely", "They make the cache faster"], "answer": 1, "why": "Versioning sidesteps invalidation races: readers move to the new key when the version changes." },
+    { "q": "Requests for IDs that do not exist keep hitting the database. Which mitigation helps?", "choices": ["Longer TTL for existing keys", "Negative caching or a Bloom filter", "More replicas only", "Smaller cache"], "answer": 1, "why": "Storing 'not found' briefly, or rejecting impossible keys up front, stops repeated pointless database queries." }
+  ],
+  "related": { "concepts": ["cache stampede", "cache invalidation"] },
+  "references": [
+    { "title": "Nishtala et al., Scaling Memcache at Facebook (NSDI 2013)", "url": "https://www.usenix.org/conference/nsdi13/technical-sessions/presentation/nishtala", "note": "leases against stampedes and stale sets", "checked": "2026-11-29" },
+    { "title": "RFC 5861: HTTP Cache-Control extensions for stale content", "url": "https://www.rfc-editor.org/rfc/rfc5861", "note": "stale-while-revalidate and stale-if-error", "checked": "2026-11-29" },
+    { "title": "Vattani et al., Optimal probabilistic cache stampede prevention (VLDB 2015)", "url": "https://www.vldb.org/pvldb/vol8/p886-vattani.pdf", "note": "the early recomputation method", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

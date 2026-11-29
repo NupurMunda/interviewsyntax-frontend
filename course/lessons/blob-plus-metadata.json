@@ -1,0 +1,99 @@
+{
+  "slug": "blob-plus-metadata",
+  "title": "Blob plus metadata and chunking",
+  "module": "storage-and-search",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-30",
+  "summary": "The standard design for file products: bytes in object storage, facts about them in a database, and large files split into deduplicated chunks.",
+  "prerequisites": ["object-storage", "data-modelling"],
+  "objectives": [
+    "Describe the split between a metadata database and a blob store, and why it works.",
+    "Explain content-addressed storage and deduplication by hash.",
+    "Describe chunking for resumable upload, delta sync and parallel transfer.",
+    "Design file sharing, versioning and sync at a high level, and handle consistency between the two stores."
+  ],
+  "problem": [
+    { "type": "p", "text": "Products such as cloud drives, photo apps, video platforms and attachment systems all store large binary files plus information **about** them: owner, name, folder, size, permissions, version, sharing. The two kinds of data behave differently. Bytes are big, immutable and read in whole. Metadata is small, changes often, and needs queries and transactions." },
+    { "type": "p", "text": "The classic solution is to store each in the system that suits it, and link them by an id." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 220, "alt": "A client uploads chunks to object storage and then registers file metadata, a list of chunk hashes, in a database. A download reads the metadata, then fetches the chunks.", "caption": "Metadata database for structure and queries, object store for bytes.",
+      "nodes": [
+        { "id": "c", "label": "Client", "x": 10, "y": 85, "w": 100 },
+        { "id": "m", "label": "Metadata service", "sub": "files, folders, versions, ACLs", "x": 200, "y": 15, "w": 210, "h": 54, "kind": "accent" },
+        { "id": "db", "label": "Database", "x": 480, "y": 15, "w": 130 },
+        { "id": "o", "label": "Object store", "sub": "chunks by hash", "x": 220, "y": 150, "w": 170, "h": 54 }
+      ],
+      "edges": [ { "from": "c", "to": "m", "label": "register file" }, { "from": "m", "to": "db" }, { "from": "c", "to": "o", "label": "chunks" } ] },
+    { "type": "h", "text": "The split" },
+    { "type": "list", "items": [
+      "**Metadata database** (relational or a scalable store): file id, name, parent folder, size, content type, owner, timestamps, permissions, version, and the **list of chunks** that make up the content. Supports listing, search, sharing and transactions such as 'rename' or 'move'.",
+      "**Blob store:** the content, addressed by id or by **hash**. Cheap, durable, effectively unlimited."
+    ] },
+    { "type": "h", "text": "Chunking" },
+    { "type": "p", "text": "Split each file into chunks (for example 4 MB). Benefits:" },
+    { "type": "list", "items": [
+      "**Resumable upload:** a broken connection only repeats the missing chunks.",
+      "**Parallel transfer:** many chunks at once, using more bandwidth.",
+      "**Delta sync:** when a file changes slightly, only the changed chunks are uploaded. Dropbox-style clients use **content-defined chunking** (boundaries chosen from the content, using a rolling hash), so inserting a few bytes near the start does not shift every later chunk boundary.",
+      "**Deduplication:** identical chunks are stored once."
+    ] },
+    { "type": "h", "text": "Content addressing and dedup" },
+    { "type": "p", "text": "Name each chunk by the **hash of its content** (SHA-256). Before uploading, the client sends hashes. The server replies which ones it already has, and the client uploads only the rest. Two users uploading the same video, or the same file under two names, share the same stored chunks. Because the name is derived from the content, chunks are naturally immutable and safe to cache forever. Be careful with privacy: dedup across users can reveal whether someone else has a file, so many services limit it or add protections." },
+    { "type": "h", "text": "Keeping the two stores consistent" },
+    { "type": "p", "text": "There is no transaction spanning the database and the object store. Order operations so that failures leave harmless leftovers instead of dangling references: **upload the bytes first, then write the metadata** pointing to them. A crash in between leaves **orphan** chunks (wasted space, cleaned up by garbage collection), never a metadata record pointing at missing bytes. Deleting works the other way: remove the metadata first, then garbage-collect chunks that no file references (using reference counts or mark-and-sweep)." }
+  ],
+  "example": [
+    { "type": "p", "text": "**A cloud drive** where a user edits a 200 MB slide deck and syncs." },
+    { "type": "steps", "items": [
+      "The client splits the file into content-defined chunks averaging 4 MB, about 50 chunks, and computes each hash.",
+      "It sends the list of hashes to the metadata service, which answers 'I already have 48 of these'. Only 2 changed chunks (8 MB) are uploaded, not 200 MB.",
+      "The client then commits a new **version** record: file id, version 12, ordered list of 50 chunk hashes, size and modified time. The previous version still points to its own chunks, so history and restore are cheap.",
+      "Another device is notified (long-lived connection or poll), downloads the metadata for version 12 and fetches only the 2 chunks it lacks.",
+      "A nightly garbage collector deletes chunks that are not referenced by any retained version."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Separate metadata and blobs", "gain": "Each is stored and scaled in a suitable system.", "cost": "No cross-store transaction, so ordering and cleanup need care." },
+    { "choice": "Smaller chunks", "gain": "Finer deduplication and smaller deltas.", "cost": "More metadata and more requests." },
+    { "choice": "Larger chunks", "gain": "Less metadata and fewer requests.", "cost": "Coarser dedup and bigger retransfers." },
+    { "choice": "Cross-user deduplication", "gain": "Large storage savings.", "cost": "Privacy side channels and extra complexity." }
+  ],
+  "failures": [
+    { "scenario": "Orphan chunks", "impact": "Uploads that never got committed waste storage.", "mitigation": "Garbage collection with a grace period." },
+    { "scenario": "Metadata points to missing bytes", "impact": "A file is listed but cannot be downloaded.", "mitigation": "Write bytes first, verify before commit, and checksum on read." },
+    { "scenario": "Hash collision or corruption", "impact": "Wrong content served for a hash.", "mitigation": "Use strong hashes, verify on read and scrub periodically." },
+    { "scenario": "Premature garbage collection", "impact": "A chunk is deleted just before a new version references it.", "mitigation": "Reference counts with grace periods, and atomic commits." }
+  ],
+  "realWorld": [
+    { "tech": "Dropbox", "usage": "Chunks files into blocks identified by hash, keeps metadata separately, and uploads only missing blocks." },
+    { "tech": "Git", "usage": "Content-addressed objects named by hash, giving dedup and immutability." },
+    { "tech": "Docker image layers", "usage": "Layers addressed by digest and shared between images." }
+  ],
+  "interview": {
+    "expect": [
+      "Design a file storage and sync service.",
+      "How do you upload and download very large files reliably?",
+      "How do you avoid storing the same file many times?"
+    ],
+    "listenFor": [
+      "You separate bytes and metadata and say why.",
+      "You use chunking, hashing and deduplication.",
+      "You order writes to avoid dangling references and plan garbage collection."
+    ]
+  },
+  "quiz": [
+    { "q": "In what order should a service store a new file's bytes and metadata?", "choices": ["Metadata first, then bytes","Never store metadata","Either order is equally safe","Bytes first, then metadata that references them"], "answer": 3, "why": "A crash after bytes but before metadata leaves only an orphan chunk. The other order can leave metadata pointing at missing data." },
+    { "q": "Why use content-defined chunking for sync?", "choices": ["It encrypts data","Small edits do not shift all later chunk boundaries, so fewer chunks change","It makes files smaller by itself","It avoids hashes"], "answer": 1, "why": "Boundaries are chosen from the content, so inserting bytes changes only nearby chunks and the rest keep their hashes." },
+    { "q": "What does content addressing give you?", "choices": ["Faster disks","Authentication","Identical content has the same name, enabling deduplication and safe permanent caching","Compression"], "answer": 2, "why": "A name derived from the hash identifies the content itself, so duplicates share storage and the data never changes under that name." },
+    { "q": "What cleans up chunks that no file references?", "choices": ["Garbage collection, using reference counts or mark-and-sweep","The client","The CDN","DNS"], "answer": 0, "why": "Orphan and deleted-file chunks stay in the store until a collector finds that nothing points to them." }
+  ],
+  "related": { "concepts": ["chunking", "deduplication", "content-addressed storage"] },
+  "references": [
+    { "title": "Dropbox Tech Blog: Rewriting the heart of our sync engine", "url": "https://dropbox.tech/infrastructure/rewriting-the-heart-of-our-sync-engine", "note": "metadata, blocks and sync correctness", "checked": "2026-11-30" },
+    { "title": "Git internals: Git objects", "url": "https://git-scm.com/book/en/v2/Git-Internals-Git-Objects", "note": "content-addressed storage in practice", "checked": "2026-11-30" },
+    { "title": "Muthitacharoen et al., A low-bandwidth network file system", "url": "https://pdos.csail.mit.edu/papers/lbfs:sosp01/lbfs.pdf", "note": "content-defined chunking", "checked": "2026-11-30" }
+  ],
+  "video": null
+}

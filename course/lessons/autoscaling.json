@@ -1,0 +1,96 @@
+{
+  "slug": "autoscaling",
+  "title": "Autoscaling",
+  "module": "scalability",
+  "level": "core",
+  "minutes": 12,
+  "written": "2026-11-29",
+  "summary": "Adding and removing servers automatically as load changes, and the traps of reacting too slowly, too fast or to the wrong signal.",
+  "prerequisites": ["stateless-services", "health-checks"],
+  "objectives": [
+    "Explain reactive, scheduled and predictive autoscaling.",
+    "Choose a scaling signal: CPU, requests, queue depth, latency.",
+    "Account for startup time, cooldowns and minimum and maximum limits.",
+    "Describe the failure modes: oscillation, scaling too late, and runaway cost."
+  ],
+  "problem": [
+    { "type": "p", "text": "Load changes through the day and with events. Fixed capacity sized for the peak is wasted most of the time. Capacity sized for the average fails at the peak. **Autoscaling** adjusts the number of instances to follow demand, so you pay for what you use and still survive spikes." },
+    { "type": "p", "text": "It is a control loop: measure, decide, act. Like any control loop it has delay, and the delay is the source of most problems." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 190, "alt": "A control loop: a metric is measured, compared with a target, an autoscaler adds or removes instances, and the new instances take time to start before they share load.", "caption": "Measure, compare, act. New capacity arrives only after the startup delay.",
+      "nodes": [
+        { "id": "m", "label": "Metric", "sub": "CPU, queue, RPS", "x": 10, "y": 65, "w": 120 },
+        { "id": "a", "label": "Autoscaler", "sub": "target and limits", "x": 190, "y": 65, "w": 140, "kind": "accent" },
+        { "id": "i", "label": "Instances", "sub": "min to max", "x": 400, "y": 65, "w": 130 },
+        { "id": "l", "label": "Load", "x": 570, "y": 65, "w": 60 }
+      ],
+      "edges": [ { "from": "m", "to": "a" }, { "from": "a", "to": "i", "label": "add or remove" }, { "from": "i", "to": "l" }, { "from": "l", "to": "m", "dashed": true } ] },
+    { "type": "h", "text": "Approaches" },
+    { "type": "list", "items": [
+      "**Reactive (target tracking):** keep a metric near a target, for example average CPU at 60%. Add instances when above, remove when below.",
+      "**Scheduled:** scale up before known events, such as a daily peak or a planned launch.",
+      "**Predictive:** forecast from history and scale ahead of demand.",
+      "**Queue-based:** scale workers by backlog per worker, which suits asynchronous processing."
+    ] },
+    { "type": "h", "text": "Choosing the signal" },
+    { "type": "p", "text": "CPU is easy but only reflects CPU-bound work. For IO-bound services, requests per instance or concurrent connections correlate better. Latency is what users feel, but it rises only after saturation, which is late. For workers, **backlog per worker** (or age of the oldest message) says directly whether you are keeping up." },
+    { "type": "h", "text": "Delay and limits" },
+    { "type": "list", "items": [
+      "**Startup time:** provisioning, booting, warming caches and passing health checks can take minutes. Scale on a lower threshold, or ahead of time, to cover it.",
+      "**Cooldowns:** scale out quickly but scale in slowly, so a brief dip does not remove capacity just before the next surge.",
+      "**Minimum and maximum:** a minimum keeps redundancy and a warm base. A maximum caps cost and protects downstream systems from being overwhelmed by a stampede of new instances."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**A video-processing worker pool** reading from a queue, with each worker handling one job in about 2 minutes. Booting a worker takes 90 seconds." },
+    { "type": "steps", "items": [
+      "Goal: no job should wait more than 5 minutes. At 40 jobs a minute arriving, steady state needs `40 × 2 = 80` workers busy.",
+      "Signal: backlog per worker. Target below 2 jobs per worker. Min 10 workers for baseline, max 150 to protect the storage backend.",
+      "A launch doubles arrivals to 80 a minute. The backlog grows, the autoscaler adds workers in steps, and capacity catches up about three minutes later, which is the boot time plus the evaluation interval.",
+      "After the surge, scale-in waits 15 minutes below target and removes a few workers at a time, so a short lull does not cost capacity."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Aggressive scale-out", "gain": "Handles spikes quickly.", "cost": "Higher cost and possible overload of downstream systems." },
+    { "choice": "Slow scale-in", "gain": "Avoids flapping and keeps capacity for the next spike.", "cost": "Pays for idle instances for longer." },
+    { "choice": "Scheduled scaling", "gain": "Capacity is ready before predictable peaks.", "cost": "Wasted if the pattern changes, and useless for surprises." },
+    { "choice": "A high minimum", "gain": "Redundancy and a warm fleet.", "cost": "A fixed baseline cost." }
+  ],
+  "failures": [
+    { "scenario": "Scaling too late", "impact": "A sudden spike arrives faster than instances start, so users see errors during the gap.", "mitigation": "Keep headroom, scale on a leading signal, pre-warm, and use rate limiting or queues to absorb the gap." },
+    { "scenario": "Oscillation", "impact": "The fleet grows, the metric drops, the fleet shrinks, the metric rises, and capacity thrashes.", "mitigation": "Use cooldowns and different thresholds for out and in." },
+    { "scenario": "Runaway scaling", "impact": "A bug or attack drives load up, and autoscaling happily buys hundreds of instances and a large bill.", "mitigation": "Set maximums, budget alerts, and rate limits at the edge." },
+    { "scenario": "Scaling the wrong tier", "impact": "More app servers push the database past its limit and make things worse.", "mitigation": "Scale with the bottleneck in mind, and limit connections per instance." }
+  ],
+  "realWorld": [
+    { "tech": "Kubernetes Horizontal Pod Autoscaler and KEDA", "usage": "Scale pods on CPU, custom metrics or queue length." },
+    { "tech": "AWS Auto Scaling", "usage": "Target tracking, step, scheduled and predictive scaling policies for groups of instances." },
+    { "tech": "Serverless platforms", "usage": "Functions scale per request automatically, with cold start delay as the price." }
+  ],
+  "interview": {
+    "expect": [
+      "How would the system handle a sudden 10x spike?",
+      "What metric would you scale on?",
+      "What are the dangers of autoscaling?"
+    ],
+    "listenFor": [
+      "You account for startup delay and do not rely on autoscaling alone for sudden spikes.",
+      "You pick a signal that matches the workload.",
+      "You set limits and protect downstream systems."
+    ]
+  },
+  "quiz": [
+    { "q": "Why scale in more slowly than you scale out?", "choices": ["Cloud providers require it","Removing servers is expensive","To avoid removing capacity just before another surge and thrashing","Metrics are only available hourly"], "answer": 2, "why": "Capacity is quick to lose and slow to regain because of startup time, so a cautious scale-in prevents oscillation." },
+    { "q": "Which signal best reflects a worker pool keeping up with its queue?", "choices": ["Backlog per worker or age of the oldest message","CPU of the load balancer","Disk free space","DNS TTL"], "answer": 0, "why": "Backlog measures work waiting directly, so it shows whether processing is keeping pace with arrivals." },
+    { "q": "A spike arrives and new instances take 3 minutes to be ready. What protects users during the gap?", "choices": ["Disabling health checks","Nothing can","Lowering the TTL","Headroom, queues and rate limiting at the edge"], "answer": 3, "why": "Autoscaling reacts with delay, so spare capacity and mechanisms that absorb or shed load cover the gap." },
+    { "q": "Why set a maximum on an autoscaling group?", "choices": ["To make it faster","To bound cost and protect downstream dependencies from a flood of new instances","To satisfy TLS","To keep sessions sticky"], "answer": 1, "why": "Without a cap, a bug or attack can create huge fleets, big bills and overloaded databases." }
+  ],
+  "related": { "concepts": ["autoscaling"] },
+  "references": [
+    { "title": "Kubernetes: Horizontal Pod Autoscaling", "url": "https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/", "note": "the control algorithm and its settings", "checked": "2026-11-29" },
+    { "title": "AWS: Target tracking scaling policies", "url": "https://docs.aws.amazon.com/autoscaling/ec2/userguide/as-scaling-target-tracking.html", "note": "keeping a metric near a target", "checked": "2026-11-29" },
+    { "title": "Google SRE Book: Handling overload", "url": "https://sre.google/sre-book/handling-overload/", "note": "what to do while capacity catches up", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

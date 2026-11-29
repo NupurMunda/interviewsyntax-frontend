@@ -1,0 +1,98 @@
+{
+  "slug": "latency-and-throughput",
+  "title": "Latency and throughput",
+  "module": "orientation",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-29",
+  "summary": "How long one request takes, how many you can handle, and why the two collide as a system gets busy.",
+  "prerequisites": ["how-this-course-works"],
+  "objectives": [
+    "Define latency, throughput and bandwidth, and say how they differ.",
+    "Know the rough orders of magnitude for memory, disk and network operations.",
+    "Read percentiles (p50, p95, p99) and explain why the tail matters more than the average.",
+    "Use Little's law to relate concurrency, throughput and latency, and explain why latency climbs as utilisation nears 100%."
+  ],
+  "problem": [
+    { "type": "p", "text": "'Fast' means two different things. **Latency** is how long one request takes from start to finish. **Throughput** is how many requests the system completes per unit of time. A highway can carry a huge number of cars per hour (high throughput) while each trip is still slow (high latency)." },
+    { "type": "p", "text": "Designs are judged against both: a search box must answer in a fraction of a second, and the backend behind it must also handle thousands of searches per second. Improving one can hurt the other, so you need to know how they relate before you can reason about any design." },
+    { "type": "callout", "text": "**Bandwidth** is the capacity of a link (for example megabits per second). It limits throughput of data, but a link with plenty of bandwidth can still have high latency, such as a satellite connection." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 170, "alt": "A pipe analogy: requests enter a service, spend some time inside it (latency), and leave at a rate that is the throughput.", "caption": "Latency is the time inside the box. Throughput is how fast requests leave it.",
+      "nodes": [
+        { "id": "in", "label": "Requests in", "x": 10, "y": 60, "w": 130 },
+        { "id": "svc", "label": "Service", "sub": "time inside = latency", "x": 240, "y": 50, "w": 170, "h": 64, "kind": "accent" },
+        { "id": "out", "label": "Responses out", "sub": "rate = throughput", "x": 500, "y": 55, "w": 130, "h": 54 }
+      ],
+      "edges": [ { "from": "in", "to": "svc" }, { "from": "svc", "to": "out" } ] },
+    { "type": "h", "text": "Orders of magnitude to remember" },
+    { "type": "p", "text": "Exact figures depend on hardware and change over time, but the **ratios** are stable and are what matter when you design. Treat these as rough orders of magnitude." },
+    { "type": "list", "items": [
+      "Reading from CPU cache or main memory: tens to hundreds of **nanoseconds**.",
+      "Reading from an SSD: tens to hundreds of **microseconds**.",
+      "A round trip inside one data centre: around **half a millisecond** or less.",
+      "A spinning-disk seek: several **milliseconds**.",
+      "A round trip between continents: roughly **100 to 200 milliseconds**, bounded by the speed of light in fibre."
+    ] },
+    { "type": "p", "text": "Two lessons follow. Memory is thousands of times faster than disk or network, which is why caching is so effective. And you cannot beat physics: a user far from your server pays the round trip, so you need servers or caches near them." },
+    { "type": "h", "text": "Percentiles and the tail" },
+    { "type": "p", "text": "An average hides the slow requests. Instead, report **percentiles**: p50 (the median) is the time within which half of requests finish, p95 covers 95%, and p99 covers 99%. The slowest few percent, the **tail**, matter because a single page view often makes many backend calls, and the page is as slow as the slowest of them. If each of 100 calls has a 1% chance of being slow, about 63% of page views hit at least one slow call (`1 − 0.99^100`)." },
+    { "type": "h", "text": "Little's law and queues" },
+    { "type": "p", "text": "In a stable system, the average number of requests in the system *L* equals the arrival rate *λ* times the average time each spends there *W*: `L = λ × W`. At 200 requests per second with 50 ms each, about 10 requests are in flight at any moment. It tells you how much concurrency (threads, connections) you need." },
+    { "type": "p", "text": "As utilisation approaches 100%, queues form and latency grows sharply, not gradually. A server that is 50% busy has little waiting. At 95% busy, short bursts pile up behind each other. Capacity planning therefore keeps headroom. Run the simulation: with 1 consumer and 2 messages per second, the queue only grows; add consumers and the backlog drains." },
+    { "type": "scene", "ref": "queue" }
+  ],
+  "example": [
+    { "type": "p", "text": "**Sizing a service.** An API receives 2,000 requests per second at peak. Each takes 40 ms of work on one worker thread, and one server has 16 worker threads." },
+    { "type": "steps", "items": [
+      "In flight at once, by Little's law: `2,000 × 0.040 = 80` requests.",
+      "One server handles `16 / 0.040 = 400` requests per second at full load.",
+      "At 2,000 requests per second you need at least `2,000 / 400 = 5` servers, but not at 100% load. Planning for about 60% utilisation gives `2,000 / (400 × 0.6) ≈ 8.3`, so **9 servers**.",
+      "Latency goal: if the service-level target is p99 under 200 ms and each request needs 40 ms, the budget is about 160 ms for queueing, network and slow outliers. That is why the headroom matters."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Batching requests", "gain": "Higher throughput, because fixed costs are shared across many requests.", "cost": "Each request waits for the batch to fill, so latency rises." },
+    { "choice": "Running servers hot (high utilisation)", "gain": "Fewer machines, lower cost.", "cost": "Queues form and tail latency rises sharply on any burst." },
+    { "choice": "More parallelism", "gain": "More requests in flight, so higher throughput.", "cost": "Contention for locks and shared resources can raise latency for each request." },
+    { "choice": "Caching and precomputation", "gain": "Much lower latency for repeated work.", "cost": "Staleness, memory and extra moving parts." }
+  ],
+  "failures": [
+    { "scenario": "Optimising the average", "impact": "The average looks fine while the slowest 1% of users have a bad experience, and they are often your heaviest users.", "mitigation": "Set targets on p95 or p99, and measure them per endpoint." },
+    { "scenario": "Overload and queue growth", "impact": "When arrivals exceed capacity, the queue grows without bound, latency explodes and requests time out, even though the server is working flat out.", "mitigation": "Limit queue length, reject early (rate limiting, load shedding), and scale out before saturation." },
+    { "scenario": "Retry amplification", "impact": "Slow responses trigger client retries, which add load and make the service slower.", "mitigation": "Use timeouts, exponential backoff with jitter and retry budgets." },
+    { "scenario": "Fan-out tail", "impact": "A request that calls many backends is as slow as the slowest one, so tail latency multiplies.", "mitigation": "Reduce fan-out, set per-call deadlines, and hedge slow requests carefully." }
+  ],
+  "realWorld": [
+    { "tech": "Google's tail-latency work", "usage": "The paper 'The Tail at Scale' explains why tail latency dominates in large fan-out systems and describes techniques such as hedged requests." },
+    { "tech": "Percentile dashboards", "usage": "Monitoring systems such as Prometheus and Datadog record latency histograms so teams alert on p95 and p99 instead of the mean." },
+    { "tech": "Load testing tools", "usage": "Tools such as k6, wrk and Gatling measure throughput and latency percentiles together, because one without the other is misleading." }
+  ],
+  "interview": {
+    "expect": [
+      "What is the difference between latency and throughput?",
+      "Why do we look at p99 instead of the average?",
+      "How many servers do you need for this traffic?",
+      "What happens to latency as a server approaches full utilisation?"
+    ],
+    "listenFor": [
+      "You separate the two measures and say which one the requirement is about.",
+      "You quote tail latency, not just averages.",
+      "You size with a calculation and leave headroom, rather than naming a number."
+    ]
+  },
+  "quiz": [
+    { "q": "A service gets 500 requests per second and each takes 100 ms. By Little's law, about how many requests are in flight at once?", "choices": ["5", "50", "500", "5,000"], "answer": 1, "why": "L = λ × W = 500 × 0.1 = 50 requests in flight on average." },
+    { "q": "A page makes 100 backend calls, and each call is slower than 1 second 1% of the time. Roughly how often is the page slow?", "choices": ["1% of the time", "About 10% of the time", "About 63% of the time", "Never, the average is fine"], "answer": 2, "why": "The chance that at least one of 100 calls is slow is 1 − 0.99^100, about 63%. Fan-out multiplies the effect of the tail." },
+    { "q": "Why does latency rise sharply as a server's utilisation approaches 100%?", "choices": ["The CPU runs slower when hot", "Requests queue behind each other, and any burst creates a backlog", "The network becomes congested", "Caches fill up"], "answer": 1, "why": "With almost no spare capacity, a burst cannot be absorbed and each request waits for those ahead of it. Waiting time grows much faster than load." },
+    { "q": "Which operation is typically the slowest of these?", "choices": ["A main-memory read", "An SSD read", "A round trip within one data centre", "A round trip between two continents"], "answer": 3, "why": "Intercontinental round trips take on the order of 100 to 200 ms, thousands of times slower than memory and hundreds of times slower than a round trip inside a data centre." }
+  ],
+  "related": { "concepts": ["latency", "throughput", "percentiles"] },
+  "references": [
+    { "title": "Dean and Barroso, The Tail at Scale (CACM 2013)", "url": "https://research.google/pubs/the-tail-at-scale/", "note": "why the slowest requests dominate at scale", "checked": "2026-11-29" },
+    { "title": "Google SRE Book: Monitoring distributed systems (the four golden signals)", "url": "https://sre.google/sre-book/monitoring-distributed-systems/", "note": "latency, traffic, errors, saturation", "checked": "2026-11-29" },
+    { "title": "Little's law (Wikipedia)", "url": "https://en.wikipedia.org/wiki/Little%27s_law", "note": "the relation and its conditions", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

@@ -1,0 +1,94 @@
+{
+  "slug": "probabilistic-structures",
+  "title": "Probabilistic data structures",
+  "module": "storage-and-search",
+  "level": "advanced",
+  "minutes": 20,
+  "written": "2026-11-30",
+  "summary": "Bloom filters, count-min sketches and HyperLogLog: answering membership, frequency and distinct-count questions in tiny memory, at the price of bounded error.",
+  "prerequisites": ["indexing", "hot-keys"],
+  "objectives": [
+    "Explain the trade of a small, controlled error for a large saving in memory.",
+    "Describe how a Bloom filter works, its false positives, and how to size it.",
+    "Describe a count-min sketch for frequency and heavy hitters.",
+    "Describe HyperLogLog for counting distinct items, and when each structure fits."
+  ],
+  "problem": [
+    { "type": "p", "text": "Exact answers can need a lot of memory. Remembering whether one of a billion URLs has been seen takes tens of gigabytes. Counting unique visitors exactly needs a set of every visitor id. Often an answer that is **right within 1%**, or occasionally says 'maybe' when the truth is 'no', is perfectly good, and costs kilobytes." },
+    { "type": "p", "text": "Probabilistic data structures give that trade: **fixed small memory, fast operations, and an error you can calculate and tune**." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 230, "alt": "A Bloom filter is a bit array. Adding an item sets several bit positions chosen by hash functions. Checking an item looks at the same positions: if any is zero the item is definitely absent, and if all are one it is probably present.", "caption": "A zero means definitely not present. All ones means probably present.",
+      "nodes": [
+        { "id": "a", "label": "add(x)", "sub": "set bits 2, 7, 11", "x": 10, "y": 20, "w": 150, "h": 54 },
+        { "id": "b", "label": "Bit array", "sub": "0 0 1 0 0 0 0 1 0 0 0 1 ...", "x": 210, "y": 85, "w": 250, "h": 54, "kind": "accent" },
+        { "id": "c", "label": "contains(y)", "sub": "bit 7 is 1, bit 5 is 0: no", "x": 10, "y": 150, "w": 220, "h": 54 },
+        { "id": "d", "label": "Definitely absent", "x": 480, "y": 150, "w": 150, "kind": "ok" }
+      ],
+      "edges": [ { "from": "a", "to": "b" }, { "from": "c", "to": "b" }, { "from": "b", "to": "d", "dashed": true } ] },
+    { "type": "h", "text": "Bloom filter: have I seen this?" },
+    { "type": "p", "text": "A Bloom filter is an array of `m` bits with `k` hash functions. **Add** an item: set the `k` bits its hashes point to. **Query** an item: if **any** of the `k` bits is 0, it is **definitely not** in the set. If all are 1, it is **probably** in the set, since other items might have set those bits (a **false positive**). There are **no false negatives**. You cannot remove items (unless you use a counting variant), and cannot list them." },
+    { "type": "p", "text": "Sizing: for `n` items and a false-positive rate `p`, you need about `m ≈ −n ln p / (ln 2)²` bits, roughly **10 bits per item for a 1% rate**, with `k ≈ 7`. A billion items need about 1.2 GB, compared with tens of gigabytes for the items themselves. Uses: skipping disk reads for keys that do not exist (LSM trees check a Bloom filter before reading a file), avoiding cache penetration, checking 'have we crawled this URL?', and blocking known-bad items." },
+    { "type": "h", "text": "Count-min sketch: how often?" },
+    { "type": "p", "text": "A small 2D array of counters with `d` rows, each with its own hash function. To count an item, increment one counter per row. To estimate its frequency, take the **minimum** of its `d` counters. Collisions only ever **add** to counters, so the estimate is never too low, and it overestimates by a bounded amount that shrinks as the array widens. Good for finding **heavy hitters** (the most frequent items) in a stream, detecting hot keys, and rate-limiting by key, with fixed memory." },
+    { "type": "h", "text": "HyperLogLog: how many different?" },
+    { "type": "p", "text": "Counts **distinct** items using a few kilobytes. The idea: hash each item to a random-looking bit string. The longest run of leading zeros seen indicates roughly how many distinct items there were (a run of 20 zeros is unlikely unless about a million different values were hashed). Using many buckets and averaging gives a standard error of about 1% with around 12 KB, even for billions of items. Sketches from different machines can be **merged**, which makes it ideal for distributed counting of unique visitors, and Redis offers it as `PFADD` and `PFCOUNT`." },
+    { "type": "h", "text": "Choosing" },
+    { "type": "list", "items": [
+      "'Is x in the set?' with a tolerable false-positive rate: **Bloom filter** (or a cuckoo filter if you need deletion).",
+      "'How many times has x occurred?' and 'what are the top items?': **count-min sketch**, often with a small heap of candidates.",
+      "'How many distinct x are there?': **HyperLogLog**.",
+      "If you need exact answers, or the data fits comfortably in memory, use an ordinary structure."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**A web crawler and an analytics dashboard.**" },
+    { "type": "steps", "items": [
+      "The crawler must not fetch the same URL twice. It has seen 2 billion URLs. A Bloom filter with 1% false positives needs about `2×10⁹ × 10 bits ≈ 2.4 GB`, which fits in memory on one machine. A false positive means skipping a URL that was not actually crawled, which is acceptable for a crawler.",
+      "The dashboard shows **unique visitors per page per day**. Exact sets of ids for every page would take gigabytes. One HyperLogLog per page per day takes about 12 KB, so 1 million pages need 12 GB for a day, and the daily counts for a site can be merged to give weekly uniques.",
+      "The operations team wants the **top 10 most requested URLs** in a stream of 100,000 requests a second. A count-min sketch of 2 MB plus a heap of 10 candidates tracks them with small overestimation error, without storing every URL."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Bloom filter", "gain": "Tiny memory and constant-time checks with no false negatives.", "cost": "False positives, and no deletion or listing." },
+    { "choice": "Count-min sketch", "gain": "Fixed memory frequency estimates and heavy-hitter detection.", "cost": "Overestimates, especially for rare items." },
+    { "choice": "HyperLogLog", "gain": "Distinct counts of billions in kilobytes, and mergeable.", "cost": "About 1% error, and no per-item membership." },
+    { "choice": "Exact structures", "gain": "Exact answers.", "cost": "Memory that grows with the data." }
+  ],
+  "failures": [
+    { "scenario": "Filter saturates", "impact": "As more items are added than planned, the false-positive rate climbs towards 100%.", "mitigation": "Size for expected growth, and rebuild or use scalable Bloom filters." },
+    { "scenario": "Using false positives for a decision that must be exact", "impact": "A 'probably yes' is treated as a certain yes, such as for security or billing.", "mitigation": "Use a probabilistic check only as a fast pre-filter, then confirm with the real store." },
+    { "scenario": "Skewed or poor hashing", "impact": "Errors are larger than the theory predicts.", "mitigation": "Use well-tested, independent hash functions and libraries." },
+    { "scenario": "Counting small numbers with a sketch", "impact": "Collisions dominate when real counts are small compared with the noise.", "mitigation": "Use exact counters for small cardinalities." }
+  ],
+  "realWorld": [
+    { "tech": "LSM databases (Cassandra, RocksDB, HBase)", "usage": "Bloom filters per file avoid reading disk for keys that are not there." },
+    { "tech": "Redis HyperLogLog", "usage": "PFADD and PFCOUNT give approximate unique counts in about 12 KB." },
+    { "tech": "Chrome Safe Browsing and CDNs", "usage": "Use filters to quickly rule out clean URLs or one-hit-wonder objects." }
+  ],
+  "interview": {
+    "expect": [
+      "How would you check membership in a set of a billion items cheaply?",
+      "How would you count unique visitors at scale?",
+      "How would you find the top-k most frequent items in a stream?"
+    ],
+    "listenFor": [
+      "You name the right structure and state its error behaviour (no false negatives for Bloom).",
+      "You size it from the target error rate.",
+      "You use it as a pre-filter where exactness is still needed."
+    ]
+  },
+  "quiz": [
+    { "q": "A Bloom filter says an item is NOT present. What does that mean?", "choices": ["It may be present", "It is definitely not present", "The filter is full", "Run it again"], "answer": 1, "why": "Bloom filters have no false negatives: if any of the item's bits is 0, the item was never added." },
+    { "q": "About how many bits per item does a Bloom filter need for a 1% false-positive rate?", "choices": ["1", "10", "100", "1,000"], "answer": 1, "why": "Roughly 9.6 bits per item, around 10, with about 7 hash functions." },
+    { "q": "Which structure estimates the number of distinct users in a few kilobytes?", "choices": ["Bloom filter", "HyperLogLog", "Trie", "B-tree"], "answer": 1, "why": "HyperLogLog tracks hash patterns to estimate cardinality with about 1% error in kilobytes, and sketches can be merged." },
+    { "q": "Why does a count-min sketch take the minimum across rows?", "choices": ["Collisions only add to counters, so the smallest is the least inflated", "It is faster", "Rows are sorted", "To avoid hashing"], "answer": 0, "why": "Each row's counter is at least the true count plus collision noise, so the minimum is the best upper-bound estimate." }
+  ],
+  "related": { "concepts": ["Bloom filter", "count-min sketch", "HyperLogLog"] },
+  "references": [
+    { "title": "Bloom, Space/time trade-offs in hash coding with allowable errors (1970)", "url": "https://dl.acm.org/doi/10.1145/362686.362692", "note": "the original Bloom filter", "checked": "2026-11-30" },
+    { "title": "Flajolet et al., HyperLogLog: the analysis of a near-optimal cardinality estimation algorithm", "url": "https://algo.inria.fr/flajolet/Publications/FlFuGaMe07.pdf", "note": "the HyperLogLog paper", "checked": "2026-11-30" },
+    { "title": "Redis: HyperLogLog", "url": "https://redis.io/docs/latest/develop/data-types/probabilistic/hyperloglogs/", "note": "using it in practice", "checked": "2026-11-30" }
+  ],
+  "video": null
+}

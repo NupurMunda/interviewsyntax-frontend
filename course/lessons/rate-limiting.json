@@ -1,0 +1,129 @@
+{
+  "slug": "rate-limiting",
+  "title": "Rate limiting",
+  "module": "reliability",
+  "level": "core",
+  "minutes": 20,
+  "written": "2026-11-29",
+  "summary": "Decide, for every request, whether the caller has used up its share, so one client cannot degrade the service for everyone else.",
+  "prerequisites": ["request-lifecycle", "caching"],
+  "objectives": [
+    "Say what a rate limiter protects, who it limits, and where it can sit.",
+    "Compare token bucket, fixed window, sliding window log and sliding window counter by what they allow and what they cost.",
+    "Explain the fixed-window boundary burst and show how the other algorithms avoid it.",
+    "Design the distributed version: shared counters, atomic updates, and the fail-open or fail-closed decision.",
+    "Return a useful response (429 and Retry-After) and describe how well-behaved clients should react."
+  ],
+  "problem": [
+    { "type": "p", "text": "Every service has finite capacity. Without limits, one buggy client stuck in a retry loop, a scraper, a credential-stuffing attack or a launch-day spike can use all of it, and then every user sees failures. A **rate limiter** caps how much each caller may do in a period and rejects the excess quickly and cheaply, before it costs the service anything expensive." },
+    { "type": "list", "items": [
+      "**Protect capacity.** Keep one noisy caller from starving the others.",
+      "**Contain abuse.** Slow down password guessing, scraping and spam.",
+      "**Control cost.** Stay inside the quota of a paid downstream API.",
+      "**Enforce plans.** Free and paid tiers get different quotas."
+    ] },
+    { "type": "p", "text": "Three decisions come first. **Who** is limited: an API key, a user, a tenant or an IP address. **What** is counted: requests, bytes or a cost in units. **Where** the check runs: in the client, at a gateway, in the service, or at several of these." },
+    { "type": "callout", "text": "A rate limiter treats callers fairly by identity. Load shedding is different: it drops whatever it must when the whole system is overloaded. Real systems use both." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 270, "alt": "A client sends requests to a gateway that contains the rate limiter. The limiter reads and updates counters in a shared store. Allowed requests go on to the service. Rejected requests get a 429 response.", "caption": "The limiter sits in front of the service and keeps its counters in a shared store, so every gateway instance sees the same counts.",
+      "nodes": [
+        { "id": "client", "label": "Client", "x": 10, "y": 100, "w": 110 },
+        { "id": "gate", "label": "Gateway", "sub": "rate limiter", "x": 200, "y": 100, "w": 140, "kind": "accent" },
+        { "id": "svc", "label": "Service", "x": 460, "y": 20, "w": 150 },
+        { "id": "store", "label": "Counter store", "sub": "for example Redis", "x": 460, "y": 100, "w": 150, "h": 50 },
+        { "id": "no", "label": "429", "sub": "Too Many Requests", "x": 200, "y": 205, "w": 140, "kind": "bad" }
+      ],
+      "edges": [
+        { "from": "client", "to": "gate", "label": "request" },
+        { "from": "gate", "to": "svc", "label": "allowed" },
+        { "from": "gate", "to": "store", "label": "check + count" },
+        { "from": "gate", "to": "no", "label": "over the limit", "dashed": true }
+      ] },
+    { "type": "h", "text": "Token bucket" },
+    { "type": "p", "text": "A bucket holds at most *B* tokens and refills at *R* tokens per second. Each request takes one token. With no token left, the request is rejected. The result: bursts up to *B* are allowed, and the long-run average cannot exceed *R*. It needs only two numbers per key, because the refill can be computed when the request arrives." },
+    { "type": "code", "text": "allow(key, now):\n  bucket = load(key) or { tokens: B, at: now }\n  bucket.tokens = min(B, bucket.tokens + (now - bucket.at) * R)\n  bucket.at = now\n  if bucket.tokens >= 1:\n    bucket.tokens -= 1; save(key, bucket); return ALLOW\n  save(key, bucket); return REJECT" },
+    { "type": "h", "text": "Fixed window counter" },
+    { "type": "p", "text": "Count requests per window, for example per calendar minute, and reject once the count passes *L*. It is the cheapest option: one integer per key per window, updated with an atomic increment that expires. Its flaw is the **boundary burst**: *L* requests at the end of one window and *L* more at the start of the next give 2*L* in a very short time." },
+    { "type": "h", "text": "Sliding window log" },
+    { "type": "p", "text": "Store the timestamp of each recent request and count those inside the last *W* seconds. It is exact and has no boundary problem, but it stores up to *L* timestamps per key, which is expensive when *L* is large." },
+    { "type": "h", "text": "Sliding window counter" },
+    { "type": "p", "text": "Keep the counts of the current and the previous window and estimate the rolling count: `previous × (share of the previous window still inside the last W seconds) + current`. Two integers per key and no sharp boundary. It is an approximation: it assumes the previous window's requests were spread evenly." },
+    { "type": "p", "text": "In the simulation below, all three limit to 5 requests per 10 seconds. Pick *Burst at a window boundary* and compare the algorithms, then break the counter store and switch between fail open and fail closed." },
+    { "type": "scene", "ref": "ratelimit" },
+    { "type": "h", "text": "Across many servers" },
+    { "type": "list", "items": [
+      "**Shared counters.** Counters kept in each server's own memory enforce roughly the limit divided across servers, and only if load is spread evenly. For one accurate limit per caller, keep the counters in a shared store such as Redis.",
+      "**Atomicity.** If two servers each read a count of 4 (limit 5), both allow the request and the count becomes 5 when it should be 6. Make check-and-update a single atomic operation: an atomic increment or a small server-side script.",
+      "**Cost of the shared store.** It adds one network round trip per request. Shard counters by key (consistent hashing again), and for very high rates let each node take a batch of tokens and refill from the store.",
+      "**Clocks.** Windows and refills depend on time. Take the time from the store, or use store-side expiry, so server clocks that disagree cannot distort the result."
+    ] },
+    { "type": "h", "text": "What the client is told" },
+    { "type": "p", "text": "Reject with status **429 Too Many Requests** (RFC 6585). Add a `Retry-After` header (RFC 9110) saying how long to wait. Many APIs also return headers showing the limit, the remaining allowance and the reset time; the names vary between providers. Well-behaved clients wait for that time and retry with exponential backoff and jitter, not instantly." }
+  ],
+  "example": [
+    { "type": "p", "text": "**An API with a free tier and a login endpoint.** The free tier allows 100 requests per minute per API key. The login endpoint allows 5 attempts per 15 minutes." },
+    { "type": "steps", "items": [
+      "**Keys.** The API limit is per API key. The login limit uses the account *and* the IP address as separate limits. Limiting by IP alone lets a botnet attack one account from many addresses. Limiting by account alone lets an attacker lock a victim out by guessing on purpose.",
+      "**Algorithm.** A token bucket per API key with *B* = 20 and *R* = 100 / 60 ≈ 1.67 tokens per second. Short bursts of 20 are fine and the average stays at 100 per minute. Login uses a sliding window, because there a burst across a boundary is exactly the attack.",
+      "**Storage.** One small hash per key in Redis, updated by one script so check and update are atomic. Give each key a TTL slightly longer than the time to refill (*B* / *R* ≈ 12 seconds), so idle keys disappear. A million active keys at roughly 100 bytes each is on the order of 100 MB.",
+      "**Capacity.** At 10,000 checks per second, a single Redis node is comfortable, since simple commands run at a far higher rate. Add replicas for failover and shard by key if it grows.",
+      "**Failure policy.** If the counter store is unreachable, the public API fails open, with a coarse in-memory limit as a fallback, so a Redis problem does not take the API down. Login fails closed, because unlimited password guessing is the risk the limit exists to prevent."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Token bucket", "gain": "Allows bursts, enforces an average, tiny state, easy to explain.", "cost": "Two numbers to tune. A burst of *B* can still reach the backend at once." },
+    { "choice": "Fixed window", "gain": "Simplest and cheapest: one counter and an atomic increment with expiry.", "cost": "Up to twice the limit across a window boundary, and spiky traffic." },
+    { "choice": "Sliding window log", "gain": "Exact, with no boundary effect.", "cost": "Stores a timestamp per request, so memory grows with the limit." },
+    { "choice": "Sliding window counter", "gain": "Smooth limiting with two numbers per key.", "cost": "An estimate that assumes even spread in the previous window." },
+    { "choice": "Shared counter store", "gain": "One accurate limit across all servers.", "cost": "A network hop on every request, and a dependency that can fail." },
+    { "choice": "Local counters only", "gain": "No dependency and microsecond decisions.", "cost": "The real limit is multiplied by the number of servers, and uneven load skews it." }
+  ],
+  "failures": [
+    { "scenario": "Counter store outage", "impact": "Fail open and the backend is unprotected. Fail closed and a store problem becomes a full API outage.", "mitigation": "Decide per endpoint. Keep a local fallback limiter, replicate the store, and alert on the failure policy being used." },
+    { "scenario": "Race on the counter", "impact": "Read, check, then write lets concurrent requests all pass, so the limit is exceeded.", "mitigation": "Use an atomic increment or a script that does the whole check inside the store." },
+    { "scenario": "Many users behind one IP", "impact": "Offices and mobile networks share an address, so legitimate users are limited together while an attacker rotates addresses.", "mitigation": "Limit by authenticated identity where possible. Use IP only as a coarse outer layer with a generous limit." },
+    { "scenario": "Clock disagreement", "impact": "Servers with different clocks compute different windows and refills, so the limit is applied unevenly.", "mitigation": "Take time from the store itself, or rely on store-side expiry." },
+    { "scenario": "Retry storm", "impact": "Rejected clients retry immediately, which adds load and makes more rejections.", "mitigation": "Send `Retry-After`, reject before doing expensive work, and ask clients to back off with jitter." },
+    { "scenario": "Boundary burst", "impact": "A fixed window lets 2 × the limit through around a window boundary, which can overload a fragile backend.", "mitigation": "Use a sliding window or a token bucket, or add a second, shorter window." }
+  ],
+  "realWorld": [
+    { "tech": "Stripe", "usage": "Their engineering blog describes a token-bucket request limiter per user, plus limiters for concurrent requests and two kinds of load shedders that protect the fleet." },
+    { "tech": "Cloudflare", "usage": "Described a sliding window counter approximation that keeps just two counters per key, to limit at very large scale." },
+    { "tech": "Amazon API Gateway", "usage": "Throttles requests with a token bucket, documented with a steady-state rate and a burst size." },
+    { "tech": "NGINX and Envoy", "usage": "NGINX's `limit_req` module limits request rates per key. Envoy can call a global rate limit service, commonly backed by Redis, so all proxies share counts." },
+    { "tech": "Redis", "usage": "Atomic increments with expiry, and server-side Lua scripts, are the common building blocks for shared limiters." }
+  ],
+  "interview": {
+    "expect": [
+      "Design a rate limiter for an API.",
+      "Where does it sit: client, gateway or service?",
+      "How does it behave with 50 servers behind a load balancer?",
+      "What happens if the counter store goes down?",
+      "Fixed window or sliding window, and why?"
+    ],
+    "listenFor": [
+      "You ask who is limited, what the limit is, and whether it is a hard or soft limit before choosing an algorithm.",
+      "You can explain the boundary burst and name an algorithm that avoids it.",
+      "You make the check atomic and name the race you are preventing.",
+      "You choose fail open or fail closed deliberately, per endpoint, and justify it.",
+      "You say what the rejected client receives and how it should retry."
+    ]
+  },
+  "quiz": [
+    { "q": "A fixed window allows 5 requests per 10 seconds. Which traffic lets 10 requests through within two seconds?", "choices": ["5 requests at second 0 and 5 at second 5", "5 requests at second 9 and 5 at second 10", "One request every second", "10 requests at once at second 3"], "answer": 1, "why": "Seconds 9 and 10 are in different windows, so each gets a fresh allowance of 5. The same total at second 3 is rejected beyond 5, and the other patterns stay inside a single window." },
+    { "q": "A token bucket with 5 slots refills 0.5 tokens per second and is now empty. How long until the next request is allowed?", "choices": ["0.5 seconds", "1 second", "2 seconds", "5 seconds"], "answer": 2, "why": "A request needs 1 token and tokens arrive at 0.5 per second, so 1 / 0.5 = 2 seconds." },
+    { "q": "Two gateways both read a counter value of 4 (limit 5), both write 5 and both allow the request. What is the fix?", "choices": ["Raise the limit by one", "Retry rejected requests", "Make the check and the update one atomic operation in the shared store", "Use longer windows"], "answer": 2, "why": "The bug is a read-then-write race. An atomic increment, or a script that checks and updates in one step, closes it." },
+    { "q": "The counter store behind a login endpoint becomes unreachable. Which policy is the safest for that endpoint?", "choices": ["Fail open: allow everything", "Fail closed: reject, or fall back to a strict local limit", "Ignore the failure and wait", "Switch to a larger window"], "answer": 1, "why": "Login limits exist to stop unlimited guessing, so allowing everything during an outage gives attackers exactly what the limit prevents. For ordinary API traffic many teams choose fail open instead, which is why the choice is per endpoint." }
+  ],
+  "related": { "concepts": ["token bucket", "sliding window", "fail-open vs fail-closed"] },
+  "references": [
+    { "title": "Stripe engineering: Scaling your API with rate limiters", "url": "https://stripe.com/blog/rate-limiters", "note": "token bucket plus load shedders in production", "checked": "2026-11-29" },
+    { "title": "Cloudflare: Counting things, a lot of different things", "url": "https://blog.cloudflare.com/counting-things-a-lot-of-different-things/", "note": "the sliding window counter at scale", "checked": "2026-11-29" },
+    { "title": "RFC 6585, section 4: 429 Too Many Requests", "url": "https://www.rfc-editor.org/rfc/rfc6585#section-4", "note": "the status code", "checked": "2026-11-29" },
+    { "title": "RFC 9110: HTTP Semantics (Retry-After)", "url": "https://www.rfc-editor.org/rfc/rfc9110", "note": "the Retry-After header", "checked": "2026-11-29" },
+    { "title": "AWS: throttling requests to your API Gateway REST APIs", "url": "https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-request-throttling.html", "note": "token bucket in a managed service", "checked": "2026-11-29" },
+    { "title": "NGINX: ngx_http_limit_req_module", "url": "https://nginx.org/en/docs/http/ngx_http_limit_req_module.html", "note": "request limiting in a reverse proxy", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

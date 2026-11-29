@@ -1,0 +1,97 @@
+{
+  "slug": "geospatial-indexing",
+  "title": "Geospatial indexing",
+  "module": "distributed-systems",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-29",
+  "summary": "Finding 'what is near me' quickly: geohashes, quadtrees and S2/H3 cells, and how to shard location data.",
+  "prerequisites": ["sharding-and-partitioning", "indexing"],
+  "objectives": [
+    "Explain why a normal index on latitude and longitude is a poor fit for nearby search.",
+    "Describe geohash, quadtree and cell-based (S2, H3) indexes.",
+    "Handle the boundary problem when a search area crosses cell edges.",
+    "Design nearby search for static places and for moving objects, and shard it."
+  ],
+  "problem": [
+    { "type": "p", "text": "'Restaurants within 2 km' or 'drivers near this rider' are everyday queries. A normal index handles one dimension well. With two columns, an index on latitude finds a thin horizontal band across the whole world, and still has to filter by longitude. A separate index on longitude gives a vertical band. Combining them scans far more rows than needed." },
+    { "type": "p", "text": "We need an index that maps **nearby points to nearby keys**, so that a region corresponds to a few contiguous ranges." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 220, "alt": "A map is divided into a grid of cells, each with a cell id. A query for points near a location looks at the cell containing the location and its eight neighbours.", "caption": "Divide space into cells with ids. A nearby search looks at the user's cell plus its neighbours.",
+      "nodes": [
+        { "id": "a", "label": "Cell", "sub": "9q8y", "x": 40, "y": 20, "w": 100, "h": 50 },
+        { "id": "b", "label": "Cell", "sub": "9q8z", "x": 160, "y": 20, "w": 100, "h": 50 },
+        { "id": "c", "label": "Cell", "sub": "9q8v", "x": 40, "y": 90, "w": 100, "h": 50 },
+        { "id": "d", "label": "You", "sub": "9q8w", "x": 160, "y": 90, "w": 100, "h": 50, "kind": "accent" },
+        { "id": "e", "label": "Query", "sub": "your cell + 8 neighbours, then filter by exact distance", "x": 340, "y": 70, "w": 280, "h": 70, "kind": "ok" }
+      ],
+      "edges": [ { "from": "d", "to": "e" } ] },
+    { "type": "h", "text": "Geohash" },
+    { "type": "p", "text": "Encode latitude and longitude into a short string by repeatedly halving the world and interleaving the bits, then using base 32. Longer strings mean smaller cells, and points sharing a **prefix** are in the same cell. You can therefore store the geohash in an ordinary indexed column and find nearby points with prefix queries. A 6 character geohash is a cell of about 1.2 km × 0.6 km." },
+    { "type": "h", "text": "Quadtree" },
+    { "type": "p", "text": "A tree that splits a square into four quadrants, recursively, **only where there is enough data**. Dense cities get deep, small cells, and empty oceans stay as large cells. It adapts to uneven density, but is usually kept in memory and is harder to store in a standard database." },
+    { "type": "h", "text": "S2 and H3 cells" },
+    { "type": "p", "text": "Libraries that cover the globe with hierarchical cells that have well-behaved shapes. **S2** (Google) uses squares on a sphere, ordered along a space-filling curve so nearby cells have nearby ids. **H3** (Uber) uses hexagons, which have uniform distance to all neighbours, which is useful for surge pricing and spreading analysis. A cell id is just a number, so it fits a normal index or a shard key." },
+    { "type": "h", "text": "The boundary problem" },
+    { "type": "p", "text": "Two points a metre apart can lie in different cells, with totally different prefixes. So a query must check the user's cell **and its neighbours**, collect candidates, and then compute the **exact distance** to filter and sort. Choose the cell size to match the search radius so that about 3×3 cells cover the area." },
+    { "type": "h", "text": "Static and moving data" },
+    { "type": "list", "items": [
+      "**Static places** (restaurants): index once, update rarely. Cache results by cell, since many users query the same area.",
+      "**Moving objects** (drivers): updates are the main load. Keep current positions in memory or a fast store keyed by cell, update on each location ping, and expire stale entries. Moving an object between cells means removing it from one and adding to another.",
+      "**Sharding:** use the cell id (at a coarser level) as the shard key, so a nearby search touches one or a few shards. Dense areas make hot shards, so split dense cells further or use finer cells there."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**Find the 10 nearest available drivers** to a rider, with 500,000 drivers online and each sending a location every 4 seconds." },
+    { "type": "steps", "items": [
+      "Update load: `500,000 / 4 = 125,000` location updates per second. Too many for one machine, so shard in-memory stores by cell id.",
+      "Each driver is stored under their cell id (level giving cells of about 1 km). A ping moves the driver between cell sets if they crossed a border.",
+      "A rider's request computes their cell and the 8 neighbours, reads those sets from at most a few shards, and gets perhaps 200 candidates.",
+      "The service computes exact distances, filters by availability, sorts, and returns the nearest 10. If fewer than 10 are found, it widens to the next ring of cells.",
+      "A busy downtown cell may hold thousands of drivers, so the dense area uses smaller cells to keep each lookup bounded."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Geohash in a normal database", "gain": "Simple, uses ordinary indexes.", "cost": "Boundary handling in your code, and uneven cell shapes near the poles." },
+    { "choice": "Quadtree", "gain": "Adapts to uneven density.", "cost": "Usually in memory, with more complex updates and persistence." },
+    { "choice": "S2 or H3", "gain": "Robust cells, with neighbour and covering functions.", "cost": "Another library to adopt." },
+    { "choice": "Finer cells", "gain": "Fewer candidates per query.", "cost": "More cells to read for a large radius, and more updates for moving objects." }
+  ],
+  "failures": [
+    { "scenario": "Boundary miss", "impact": "Searching only the user's own cell misses a driver 20 m away who is in the next cell.", "mitigation": "Always search neighbouring cells and filter by exact distance." },
+    { "scenario": "Hot cell", "impact": "A stadium or city centre concentrates updates and queries on one shard.", "mitigation": "Use adaptive or finer cells for dense areas, and replicate or cache hot cells." },
+    { "scenario": "Stale locations", "impact": "A driver who went offline still appears nearby.", "mitigation": "Store a last-seen time, expire entries quickly and re-check availability." },
+    { "scenario": "Treating coordinates as flat", "impact": "Distances are wrong near the poles or across the date line.", "mitigation": "Use spherical distance (haversine) and libraries that handle wrap-around." }
+  ],
+  "realWorld": [
+    { "tech": "Uber H3", "usage": "Hexagonal cells used for matching, demand analysis and pricing." },
+    { "tech": "Google S2 and many mapping services", "usage": "Hierarchical cell ids used in storage and indexing of geographic data." },
+    { "tech": "Redis GEO, PostGIS and Elasticsearch geo queries", "usage": "Built-in geospatial indexes for radius and bounding-box searches." }
+  ],
+  "interview": {
+    "expect": [
+      "How would you find nearby restaurants or drivers?",
+      "How would you handle the edges of cells?",
+      "How would you shard location data?"
+    ],
+    "listenFor": [
+      "You explain why a plain two-column index is inefficient.",
+      "You mention neighbour cells and a final exact distance filter.",
+      "You separate static data from high-rate moving data."
+    ]
+  },
+  "quiz": [
+    { "q": "What property do geohashes have that makes them useful for nearby search?", "choices": ["They are random","They encode time","They are encrypted","Points in the same area share a common prefix"], "answer": 3, "why": "A longer shared prefix means a smaller shared cell, so a region maps to prefix lookups in an ordinary index." },
+    { "q": "Why must a nearby query also check neighbouring cells?", "choices": ["To increase load","Two close points can fall on opposite sides of a cell border","Cells are always empty","To avoid caching"], "answer": 1, "why": "Cell borders are arbitrary, so near points may be in different cells. Checking neighbours and then filtering by exact distance avoids missing them." },
+    { "q": "Which structure adapts its cell size to data density?", "choices": ["Fixed geohash level","A flat grid","Quadtree","A hash table"], "answer": 2, "why": "A quadtree subdivides only where there are many points, so dense areas get small cells." },
+    { "q": "500,000 drivers each send a location every 5 seconds. About how many updates per second?", "choices": ["100,000","10,000","2,500","500,000"], "answer": 0, "why": "500,000 / 5 = 100,000 updates per second, which calls for a sharded in-memory design." }
+  ],
+  "related": { "concepts": ["geohash", "quadtree", "S2", "H3"] },
+  "references": [
+    { "title": "Uber H3: Hexagonal hierarchical geospatial indexing system", "url": "https://h3geo.org/docs/", "note": "documentation and design", "checked": "2026-11-29" },
+    { "title": "S2 Geometry library", "url": "https://s2geometry.io/", "note": "cells on the sphere", "checked": "2026-11-29" },
+    { "title": "Redis: Geospatial", "url": "https://redis.io/docs/latest/develop/data-types/geospatial/", "note": "radius queries on sorted sets", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

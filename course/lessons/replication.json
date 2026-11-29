@@ -1,0 +1,104 @@
+{
+  "slug": "replication",
+  "title": "Replication",
+  "module": "databases",
+  "level": "core",
+  "minutes": 20,
+  "written": "2026-11-29",
+  "summary": "Keeping copies of data on several machines for availability and read capacity, and the consistency questions that follow.",
+  "prerequisites": ["transactions-and-isolation", "availability-and-nines"],
+  "objectives": [
+    "Explain why we replicate: availability, read scaling, locality and durability.",
+    "Compare leader-follower, multi-leader and leaderless replication.",
+    "Compare synchronous, semi-synchronous and asynchronous replication, and what each can lose.",
+    "Explain replication lag and the read anomalies it causes, and how to hide them."
+  ],
+  "problem": [
+    { "type": "p", "text": "One copy of the data on one machine means one disk failure loses it, and one machine limits how many reads you can serve. Keeping **replicas** (copies) on other machines gives availability and more read capacity, and lets you place data near users." },
+    { "type": "p", "text": "But copies must be kept in step. A write has to reach every replica, and the network is slow and sometimes broken. How you do that determines what a reader can see, how fast writes are, and what you lose when a machine dies." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 220, "alt": "Clients send writes to a leader. The leader sends the change to two followers. Reads can go to the leader or to followers, which may be slightly behind.", "caption": "Leader-follower: one place accepts writes, followers copy them and serve reads.",
+      "nodes": [
+        { "id": "c", "label": "Clients", "x": 10, "y": 85, "w": 100 },
+        { "id": "l", "label": "Leader", "sub": "accepts writes", "x": 220, "y": 85, "w": 120, "kind": "accent" },
+        { "id": "f1", "label": "Follower 1", "x": 450, "y": 20, "w": 130 },
+        { "id": "f2", "label": "Follower 2", "x": 450, "y": 150, "w": 130 }
+      ],
+      "edges": [ { "from": "c", "to": "l", "label": "writes" }, { "from": "l", "to": "f1", "label": "log" }, { "from": "l", "to": "f2", "label": "log" } ] },
+    { "type": "h", "text": "Topologies" },
+    { "type": "list", "items": [
+      "**Leader-follower (primary-replica):** all writes go to the leader, which streams its log to followers. Simple and widely used. Reads can be spread over followers. If the leader fails, one follower is promoted.",
+      "**Multi-leader:** several nodes accept writes, typically one per region, and they replicate to each other. Good for write locality and for tolerating a region outage, but concurrent writes to the same data conflict and need resolution (last-write-wins, merge, custom).",
+      "**Leaderless (quorum):** any replica accepts reads and writes, and clients or coordinators contact several replicas. Used by Dynamo-style systems. It tolerates failures smoothly, with repairs in the background."
+    ] },
+    { "type": "h", "text": "Synchronous or asynchronous" },
+    { "type": "list", "items": [
+      "**Asynchronous:** the leader acknowledges as soon as it has written locally, and replicates afterwards. Fast and available, but if the leader dies, acknowledged writes that have not reached any follower are **lost**.",
+      "**Synchronous:** the leader waits for the follower(s) to confirm before acknowledging. No loss of acknowledged writes, but a slow or failed follower stalls writes.",
+      "**Semi-synchronous:** wait for one follower (or a quorum), and replicate to others asynchronously. A common compromise."
+    ] },
+    { "type": "p", "text": "Run the simulation. In *async* mode, crash the leader right after several writes and count what is lost. Switch to *semi-sync* and repeat." },
+    { "type": "scene", "ref": "replication" },
+    { "type": "h", "text": "Replication lag and read anomalies" },
+    { "type": "p", "text": "With async replication, a follower is slightly behind, so reading from it can show old data. Familiar anomalies:" },
+    { "type": "list", "items": [
+      "**Read-your-writes violated:** you post a comment, refresh, and it is gone, because the read went to a lagging follower. Fix: read your own recent writes from the leader, or track the position of your last write and read from a follower that has reached it.",
+      "**Monotonic reads violated:** a first read sees new data and the next, from a different follower, sees older data. Fix: pin a user to one replica.",
+      "**Out-of-order causality:** an answer appears before its question. Fix: preserve causal order, or write related data together."
+    ] },
+    { "type": "h", "text": "Failover" },
+    { "type": "p", "text": "Detect the leader's failure, choose the most up-to-date follower, redirect clients and demote the old leader (fence it). Risks: an async follower may lack the latest writes (data loss), the old leader may return and think it is still leader (split-brain), and a false alarm causes needless failover." }
+  ],
+  "example": [
+    { "type": "p", "text": "**A social app's database** with one leader and three followers, 95% reads." },
+    { "type": "steps", "items": [
+      "Writes go to the leader. Profile and feed reads go to followers, tripling or quadrupling read capacity.",
+      "A user changes their display name. The app remembers 'this user wrote at log position 981' for the next 10 seconds, and routes that user's reads to the leader or a follower at position 981 or later, so they see their change right away.",
+      "At 3 a.m. the leader's disk fails. Replication was semi-synchronous to one follower, so that follower has every acknowledged write. It is promoted, and the others follow it. Writes pause for roughly 20 seconds.",
+      "When the old leader is repaired, it rejoins as a follower, and any writes it had that were never replicated are discarded or reviewed."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Asynchronous replication", "gain": "Low write latency and no dependence on followers.", "cost": "Possible data loss on failover, and stale reads." },
+    { "choice": "Synchronous replication", "gain": "No loss of acknowledged writes.", "cost": "Higher latency, and availability tied to followers." },
+    { "choice": "Multi-leader", "gain": "Local writes in every region and region-level fault tolerance.", "cost": "Write conflicts must be resolved." },
+    { "choice": "Reading from followers", "gain": "More read capacity.", "cost": "Stale reads and extra logic to hide lag." }
+  ],
+  "failures": [
+    { "scenario": "Leader crash with unreplicated writes", "impact": "Acknowledged writes that never reached a follower are lost on failover.", "mitigation": "Use semi-synchronous replication or a quorum for important data." },
+    { "scenario": "Split-brain", "impact": "The old leader returns while a new leader exists, and both accept writes.", "mitigation": "Use fencing tokens or consensus-based leadership, and shut down the old leader." },
+    { "scenario": "Growing replication lag", "impact": "Followers fall far behind under heavy writes, and reads are badly stale.", "mitigation": "Monitor lag, add capacity, throttle writes, and route sensitive reads to the leader." },
+    { "scenario": "Write conflicts in multi-leader", "impact": "Two regions edit the same record and one change silently wins.", "mitigation": "Design for conflict-free types, merge logic or a single owner per record." }
+  ],
+  "realWorld": [
+    { "tech": "PostgreSQL streaming replication and MySQL replication", "usage": "Leader-follower with asynchronous or synchronous options, used with read replicas." },
+    { "tech": "Amazon Aurora", "usage": "Replicates storage across zones with quorum writes and many read replicas." },
+    { "tech": "Cassandra and Dynamo", "usage": "Leaderless replication with tunable quorums and read repair." }
+  ],
+  "interview": {
+    "expect": [
+      "How would you make the database highly available?",
+      "What happens to in-flight writes when the primary fails?",
+      "How do you handle a user not seeing their own update?"
+    ],
+    "listenFor": [
+      "You say exactly what asynchronous replication can lose.",
+      "You describe read-your-writes with a concrete mechanism.",
+      "You raise split-brain and fencing."
+    ]
+  },
+  "quiz": [
+    { "q": "With asynchronous replication, the leader crashes right after acknowledging a write. What can happen?", "choices": ["Nothing, the write is safe", "The write may be lost if no follower received it", "The write is duplicated", "Followers refuse to promote"], "answer": 1, "why": "Asynchronous replication acknowledges before followers confirm, so a crash can lose writes that only the leader had." },
+    { "q": "A user posts a comment, refreshes, and it is missing. What is the likely cause?", "choices": ["Reading from a follower that has not yet received the write", "A broken index", "DNS", "TLS"], "answer": 0, "why": "Replication lag means a follower may be behind. Routing the user's recent reads to the leader fixes it." },
+    { "q": "What does semi-synchronous replication do?", "choices": ["Waits for no replicas", "Waits for at least one follower before acknowledging, and replicates to others asynchronously", "Waits for all replicas always", "Disables the log"], "answer": 1, "why": "It keeps one follower in step so failover loses nothing, without being hostage to every follower." },
+    { "q": "Why is multi-leader replication hard?", "choices": ["It cannot scale", "Concurrent writes to the same data on different leaders conflict", "It needs three leaders", "Followers cannot read"], "answer": 1, "why": "Two leaders can accept different changes to the same record, so the system must detect and resolve conflicts." }
+  ],
+  "related": { "concepts": ["replication", "replication lag", "failover"] },
+  "references": [
+    { "title": "PostgreSQL documentation: High availability, load balancing and replication", "url": "https://www.postgresql.org/docs/current/high-availability.html", "note": "replication modes in practice", "checked": "2026-11-29" },
+    { "title": "DeCandia et al., Dynamo (SOSP 2007)", "url": "https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf", "note": "leaderless replication", "checked": "2026-11-29" },
+    { "title": "Verbitski et al., Amazon Aurora (SIGMOD 2017)", "url": "https://www.amazon.science/publications/amazon-aurora-design-considerations-for-high-throughput-cloud-native-relational-databases", "note": "quorum storage under a relational engine", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

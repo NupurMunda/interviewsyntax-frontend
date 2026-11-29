@@ -1,0 +1,97 @@
+{
+  "slug": "tcp-udp-tls",
+  "title": "TCP, UDP and TLS",
+  "module": "networking",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-29",
+  "summary": "What reliable and unreliable transport give you, what a secure connection costs, and when each fits.",
+  "prerequisites": ["request-lifecycle"],
+  "objectives": [
+    "Describe what TCP guarantees and the costs: handshake, ordering, retransmission, congestion control.",
+    "Describe UDP and when its lack of guarantees is the better choice.",
+    "Explain what TLS adds (confidentiality, integrity, authentication) and what its handshake costs.",
+    "Choose a transport for a given workload."
+  ],
+  "problem": [
+    { "type": "p", "text": "The network underneath is unreliable: packets can be lost, duplicated, delayed or reordered. Applications need a choice. Some want every byte, in order, even if it takes longer. Others want the freshest data and prefer to drop old packets than wait for them. And almost all traffic today must also be private and tamper-proof." },
+    { "type": "p", "text": "**TCP** and **UDP** are the two main transports. **TLS** runs on top of TCP (and inside QUIC) to secure the connection. Knowing what each costs lets you reason about latency, failure and protocol choice." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 190, "alt": "A TCP connection starts with a three-step handshake of SYN, SYN-ACK and ACK, followed by a TLS handshake, before application data is sent.", "caption": "A new secure connection needs a TCP handshake and then a TLS handshake before the first byte of data.",
+      "nodes": [
+        { "id": "c", "label": "Client", "x": 10, "y": 70, "w": 110 },
+        { "id": "tcp", "label": "TCP", "sub": "SYN, SYN-ACK, ACK", "x": 200, "y": 70, "w": 150 },
+        { "id": "tls", "label": "TLS", "sub": "keys and certificate", "x": 410, "y": 70, "w": 150 }
+      ],
+      "edges": [ { "from": "c", "to": "tcp", "label": "1 RTT" }, { "from": "tcp", "to": "tls", "label": "1 RTT" } ] },
+    { "type": "h", "text": "TCP: reliable, ordered streams" },
+    { "type": "list", "items": [
+      "**Handshake:** a three-step exchange (SYN, SYN-ACK, ACK) costs one round trip before data flows.",
+      "**Reliability:** bytes are numbered, acknowledged and retransmitted if lost, so the application sees a clean ordered stream.",
+      "**Flow control:** the receiver tells the sender how much it can accept.",
+      "**Congestion control:** the sender starts slowly and grows its sending rate until it sees loss, so new connections begin slowly (*slow start*)."
+    ] },
+    { "type": "p", "text": "The price is **head-of-line blocking**: if one packet is lost, later data waits until it is retransmitted, even if it already arrived. For a web page this is a small delay. For live video or a game it is a bad stall." },
+    { "type": "h", "text": "UDP: datagrams with no promises" },
+    { "type": "p", "text": "UDP sends independent packets with no handshake, no ordering and no retransmission. It is lightweight and low latency. Applications that want reliability must build it themselves. It suits DNS queries (tiny and easily repeated), live audio and video, games, and is the base of QUIC, which builds a new reliable, multiplexed, encrypted transport on top of it." },
+    { "type": "h", "text": "TLS: privacy and identity" },
+    { "type": "list", "items": [
+      "**Confidentiality:** traffic is encrypted, so intermediaries cannot read it.",
+      "**Integrity:** tampering is detected.",
+      "**Authentication:** the server proves its identity with a certificate signed by an authority the client trusts.",
+      "**Cost:** the handshake agrees keys. TLS 1.3 needs one round trip for a new connection, and can resume earlier sessions faster. Encryption itself costs little CPU on modern hardware."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**Choosing a transport for three features of one app.**" },
+    { "type": "steps", "items": [
+      "**Checkout API:** every byte must arrive, in order, and be private. TCP with TLS (HTTPS). The handshake cost is amortised by reusing connections.",
+      "**Live video call:** a frame that arrives late is useless. A lost packet should be skipped, not waited for. UDP-based transport (for example WebRTC), with the application handling loss gracefully.",
+      "**Name lookups:** tiny request and reply, easily repeated if lost. UDP, which avoids connection setup for each query (large answers fall back to TCP)."
+    ] },
+    { "type": "p", "text": "With a 100 ms round trip, a fresh HTTPS connection spends about 200 ms in handshakes before sending data. Reusing the connection for the next 50 requests removes that cost from all but the first." }
+  ],
+  "tradeoffs": [
+    { "choice": "TCP", "gain": "Reliable ordered delivery and congestion control handled for you.", "cost": "Handshake latency, head-of-line blocking, and slow start for new connections." },
+    { "choice": "UDP", "gain": "Low latency, no setup, and full control over loss handling.", "cost": "You must build reliability and congestion control yourself, or accept loss." },
+    { "choice": "TLS on every connection", "gain": "Privacy, integrity and server authentication.", "cost": "A handshake round trip, certificate management and a little CPU." },
+    { "choice": "Long-lived connections", "gain": "Handshake cost is paid once.", "cost": "Servers hold state per connection, and load balancing becomes less even." }
+  ],
+  "failures": [
+    { "scenario": "Packet loss on a TCP connection", "impact": "Throughput drops sharply and latency spikes while data is retransmitted and the sending window shrinks.", "mitigation": "Use multiple connections or QUIC, keep paths short, and use timeouts tuned to the network." },
+    { "scenario": "Connection exhaustion", "impact": "A server runs out of file descriptors or ports because of too many open or half-open connections.", "mitigation": "Set limits, reuse connections, use timeouts and protect against SYN floods." },
+    { "scenario": "Expired or wrong certificate", "impact": "Clients refuse to connect, a full outage for HTTPS traffic.", "mitigation": "Automate renewal, monitor expiry and alert early." },
+    { "scenario": "A half-open connection", "impact": "One side thinks the connection is alive after the other has vanished (for example after a crash or a NAT timeout), so requests hang.", "mitigation": "Use keep-alive probes or application heartbeats and request timeouts." }
+  ],
+  "realWorld": [
+    { "tech": "HTTPS", "usage": "HTTP over TLS over TCP, the default for web traffic. HTTP/3 uses QUIC over UDP instead." },
+    { "tech": "WebRTC", "usage": "Peer-to-peer audio and video over UDP-based transports with encryption." },
+    { "tech": "Let's Encrypt", "usage": "A free certificate authority with automated issuance, which made TLS everywhere practical." }
+  ],
+  "interview": {
+    "expect": [
+      "What is the difference between TCP and UDP, and when would you use each?",
+      "What happens in a TLS handshake, and what does it cost?",
+      "Why might you choose UDP for a video call?"
+    ],
+    "listenFor": [
+      "You tie the choice to the application's tolerance for delay versus loss.",
+      "You can count round trips for a new secure connection.",
+      "You mention connection reuse as the way to amortise setup cost."
+    ]
+  },
+  "quiz": [
+    { "q": "Which feature is true of TCP but not of UDP?", "choices": ["Lower latency","Ordered, reliable delivery with retransmission","No connection setup","Works with DNS"], "answer": 1, "why": "TCP numbers, acknowledges and retransmits bytes so the application sees an ordered reliable stream. UDP leaves loss and ordering to the application." },
+    { "q": "A live video call is on a lossy network. Which choice is the most suitable?", "choices": ["TCP so no frame is ever lost","Polling over HTTP","A UDP-based transport that skips late frames","TLS only, without a transport"], "answer": 2, "why": "A frame that arrives late is useless, so waiting for retransmission causes stalls. A UDP-based transport lets the app drop old data and keep playing." },
+    { "q": "What does the TLS handshake provide besides encryption keys?", "choices": ["Authentication of the server through its certificate","Load balancing","Caching","Faster routing"], "answer": 0, "why": "The certificate lets the client check it is talking to the named server. That authentication is what stops an impostor from reading the traffic." },
+    { "q": "Why do web servers try to reuse connections?", "choices": ["To save disk space","To increase packet loss","To make DNS faster","To avoid paying the TCP and TLS handshake round trips for every request"], "answer": 3, "why": "A new secure connection costs at least two round trips before data. Reusing it makes later requests pay roughly one." }
+  ],
+  "related": { "concepts": ["TCP", "UDP", "TLS"] },
+  "references": [
+    { "title": "RFC 9293: Transmission Control Protocol", "url": "https://www.rfc-editor.org/rfc/rfc9293", "note": "the current TCP specification", "checked": "2026-11-29" },
+    { "title": "RFC 768: User Datagram Protocol", "url": "https://www.rfc-editor.org/rfc/rfc768", "note": "UDP in three pages", "checked": "2026-11-29" },
+    { "title": "RFC 8446: TLS 1.3", "url": "https://www.rfc-editor.org/rfc/rfc8446", "note": "the handshake and its costs", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

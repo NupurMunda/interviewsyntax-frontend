@@ -58,10 +58,10 @@ for (const scheme of ['light', 'dark']) {
       await request.post(`${ON}/__test/row`, { data: { ref: 'ref-ada', key: 'p:ai:101', value: 'done', rev: 1 } });
       await request.post(`${ON}/__test/row`, { data: { ref: 'ref-ada', key: 'p:ai:102', value: 'revisit', rev: 1 } });
       await request.post(`${ON}/__test/row`, { data: { ref: 'ref-ada', key: 'c:acme', value: true, rev: 1 } });
-      for (const path of ['/prep/ai', '/prep/system-design', '/c/acme', '/q/101']) {
+      for (const path of ['/prep/ai', '/prep/system-design#practice', '/c/acme', '/q/101']) {
         await page.goto(`${ON}${path}`);
         await expect(page.getByRole('button', { name: 'Account menu for Ada Lovelace' })).toBeVisible();
-        await expect(page.locator('.prog[aria-busy="false"]').first()).toBeVisible();
+        await expect(page.locator('.prog[aria-busy="false"]:visible').first()).toBeVisible();
         await audit(page, `signed in ${path}`);
       }
       await page.getByRole('button', { name: 'Account menu for Ada Lovelace' }).click();

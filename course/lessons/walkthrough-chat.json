@@ -1,0 +1,107 @@
+{
+  "slug": "walkthrough-chat",
+  "title": "Walkthrough: a chat system",
+  "module": "walkthroughs",
+  "level": "core",
+  "minutes": 22,
+  "written": "2026-11-30",
+  "summary": "Designing one-to-one and group chat: persistent connections, message routing, ordering, storage, offline delivery and presence.",
+  "prerequisites": ["interview-steps", "realtime-transports", "delivery-semantics", "sharding-and-partitioning", "idempotency"],
+  "objectives": [
+    "Choose a transport and design the connection layer for millions of concurrent users.",
+    "Route messages between servers and keep per-conversation order.",
+    "Design message storage, offline delivery, acknowledgements and deduplication.",
+    "Handle groups and presence at scale."
+  ],
+  "problem": [
+    { "type": "p", "text": "Design a messaging service for one-to-one and group chats (up to 500 members), with text and images, delivery within a second when both sides are online, history, read receipts and offline delivery. The hard parts are holding millions of open connections, delivering to the right server, and never losing or reordering messages." },
+    { "type": "p", "text": "Unlike request-response systems, here the **server must push** to clients, so the connection layer shapes the whole design." }
+  ],
+  "mechanics": [
+    { "type": "h", "text": "1. Estimates" },
+    { "type": "list", "items": [
+      "20 million daily active users, 40 messages each: 800 million a day, 9,300 per second on average, about 30,000 at peak.",
+      "Concurrent connections: about 10 million. One tuned server holds roughly 100,000 idle connections, so about 100 connection servers plus headroom.",
+      "Storage: 800M × 200 bytes is 160 GB a day, about 58 TB a year before replication. Media goes to object storage."
+    ] },
+    { "type": "h", "text": "2. Connections" },
+    { "type": "p", "text": "Clients keep a **WebSocket** open to a **gateway** server, with heartbeats to detect dead connections and automatic reconnection with backoff. Gateways are stateless apart from the connections they hold. A **session registry** (a fast key-value store) maps `user → gateway` so that any service can find where a user is connected." },
+    { "type": "diagram", "width": 640, "height": 260, "alt": "Sender connects to gateway A, which sends the message to the chat service. The chat service stores it in the message store, looks up the recipient's gateway in the session registry, and forwards it to gateway B, which pushes it to the recipient. If the recipient is offline, a push notification is sent.", "caption": "Persist first, then route to the recipient's gateway, or push-notify if offline.",
+      "nodes": [
+        { "id": "a", "label": "Sender", "x": 10, "y": 100, "w": 90 },
+        { "id": "ga", "label": "Gateway A", "x": 130, "y": 100, "w": 110 },
+        { "id": "cs", "label": "Chat service", "x": 280, "y": 100, "w": 120, "kind": "accent" },
+        { "id": "ms", "label": "Message store", "x": 280, "y": 200, "w": 130 },
+        { "id": "sr", "label": "Session registry", "x": 280, "y": 10, "w": 140 },
+        { "id": "gb", "label": "Gateway B", "x": 460, "y": 100, "w": 100 },
+        { "id": "b", "label": "Recipient", "x": 580, "y": 100, "w": 55 }
+      ],
+      "edges": [ { "from": "a", "to": "ga" }, { "from": "ga", "to": "cs" }, { "from": "cs", "to": "ms", "label": "save" }, { "from": "cs", "to": "sr", "label": "lookup" }, { "from": "cs", "to": "gb" }, { "from": "gb", "to": "b" } ] },
+    { "type": "h", "text": "3. Sending a message" },
+    { "type": "steps", "items": [
+      "The client creates the message with a **client-generated id** and sends it over the socket.",
+      "The chat service **persists** it, assigning a per-conversation **sequence number**, and acknowledges to the sender (one tick).",
+      "It looks up each recipient's gateway in the registry and forwards the message. The gateway pushes it, the client acknowledges, and the service records delivery (two ticks). A read event produces a read receipt.",
+      "If the recipient is offline, the message stays in storage and a **push notification** is sent. On reconnect, the client asks for everything after its last seen sequence number.",
+      "The client retries unacknowledged sends. The **message id** makes retries idempotent, so duplicates are dropped."
+    ] },
+    { "type": "h", "text": "4. Ordering and storage" },
+    { "type": "p", "text": "Order matters **within a conversation**, not globally. Partition message storage by **conversation id**, so one partition owns the sequence for a conversation and assigns increasing numbers. A wide-column or key-value store with the key `(conversation_id, sequence)` makes 'latest 50' and 'everything after N' cheap range reads. Conversation ids spread load, though a very busy group can become a hot partition, which is bounded by the 500 member cap." },
+    { "type": "h", "text": "5. Groups" },
+    { "type": "p", "text": "A group message is stored **once** and delivered to each member: look up members, find each one's gateway, and forward. With up to 500 members this is a bounded fan-out done by the chat service, through a queue if needed so slow gateways do not block the sender. Membership changes are events with their own sequence numbers, so everyone sees the same history." },
+    { "type": "h", "text": "6. Presence" },
+    { "type": "p", "text": "Online status is **approximate by design**. Gateways refresh a short-TTL key per user while a heartbeat arrives. Broadcasting every status change to every contact is expensive, so send presence only to people viewing the chat, or fetch it lazily, and accept a few seconds of lag." }
+  ],
+  "example": [
+    { "type": "p", "text": "**One message, with a failure.** Ana sends 'See you at 6' to Ben." },
+    { "type": "steps", "items": [
+      "Ana's client creates id `m-9f2` and sends it on her socket to gateway A. The chat service stores it as sequence 1,042 in the conversation, then acknowledges.",
+      "The registry shows Ben on gateway B. The message is forwarded, but gateway B has just crashed. No acknowledgement arrives.",
+      "Ben's app reconnects within seconds to gateway C and says 'last seen sequence 1,041'. The chat service returns message 1,042 from storage. Nothing was lost because storage came before delivery.",
+      "Meanwhile Ana's client had not received a delivered receipt and retried `m-9f2`. The service recognises the id and ignores the duplicate.",
+      "Ben's phone was in a tunnel for ten minutes earlier on another day: the same path works, because on reconnect the client pulls missed messages, and a push notification told him to open the app."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Persist before delivering", "gain": "No message loss.", "cost": "A small latency cost on every message." },
+    { "choice": "Per-conversation ordering", "gain": "Cheap, scalable ordering that matches user expectation.", "cost": "No global order, which is not needed." },
+    { "choice": "WebSockets", "gain": "Low-latency push.", "cost": "Stateful gateways, connection limits and reconnect storms." },
+    { "choice": "Approximate presence", "gain": "Far less traffic.", "cost": "Status can be briefly wrong." }
+  ],
+  "failures": [
+    { "scenario": "Gateway crash", "impact": "Thousands of clients disconnect at once and reconnect together.", "mitigation": "Jittered reconnect backoff, spare capacity and pull-on-reconnect with sequence numbers." },
+    { "scenario": "Duplicate delivery", "impact": "Retries show a message twice.", "mitigation": "Client-generated ids and server-side dedupe." },
+    { "scenario": "Stale session registry", "impact": "A message is routed to a gateway the user left.", "mitigation": "Short TTLs, and fall back to storage plus push if delivery fails." },
+    { "scenario": "Hot group", "impact": "A busy group overloads one partition.", "mitigation": "Member cap, queued fan-out and rate limits per sender." }
+  ],
+  "realWorld": [
+    { "tech": "WhatsApp", "usage": "Famously handled millions of connections per server with Erlang." },
+    { "tech": "Slack and Discord", "usage": "WebSocket gateways with message stores and channel-based partitioning." },
+    { "tech": "Signal protocol", "usage": "End-to-end encryption layered over this kind of delivery architecture." }
+  ],
+  "interview": {
+    "expect": [
+      "Design a chat application.",
+      "How does a message reach a user connected to a different server?",
+      "How do you guarantee no lost messages and correct order?"
+    ],
+    "listenFor": [
+      "Persistent connections and a registry for routing.",
+      "Persist-then-deliver, acknowledgements and idempotent ids.",
+      "Per-conversation sequence numbers and offline handling."
+    ]
+  },
+  "quiz": [
+    { "q": "Why persist a message before delivering it?", "choices": ["So a crash during delivery cannot lose it","To save bandwidth","To avoid sockets","To encrypt it"], "answer": 0, "why": "Storage is the source of truth, and delivery can be retried or replayed from it." },
+    { "q": "How is ordering usually kept?", "choices": ["Globally for all users","It is not kept","By client clocks","With a sequence number per conversation, owned by one partition"], "answer": 3, "why": "Users only need order inside a conversation, which one partition can provide cheaply." },
+    { "q": "What does the session registry hold?", "choices": ["Passwords","A map from user to the gateway holding their connection","Messages","Images"], "answer": 1, "why": "It lets any service find which server to forward a message to." },
+    { "q": "How does a reconnecting client catch up?", "choices": ["It cannot","It deletes history","It sends its last seen sequence number and fetches newer messages","It waits for the sender"], "answer": 2, "why": "Sequence numbers make 'everything after N' a simple range read." }
+  ],
+  "related": { "concepts": ["chat", "WebSocket", "message ordering"] },
+  "references": [
+    { "title": "RFC 6455: The WebSocket Protocol", "url": "https://www.rfc-editor.org/rfc/rfc6455", "note": "the transport specification", "checked": "2026-11-30" },
+    { "title": "High Scalability: WhatsApp architecture", "url": "https://highscalability.com/the-whatsapp-architecture-facebook-bought-for-19-billion/", "note": "connection handling at scale", "checked": "2026-11-30" },
+    { "title": "Discord Engineering: How Discord stores trillions of messages", "url": "https://discord.com/blog/how-discord-stores-trillions-of-messages", "note": "partitioning and storage of chat history", "checked": "2026-11-30" }
+  ],
+  "video": null
+}

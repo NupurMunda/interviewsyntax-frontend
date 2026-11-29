@@ -1,0 +1,102 @@
+{
+  "slug": "sessions-jwt-oauth",
+  "title": "Sessions, tokens and OAuth",
+  "module": "security-and-observability",
+  "level": "core",
+  "minutes": 20,
+  "written": "2026-11-30",
+  "summary": "How a system knows who you are: password handling, session cookies, JWTs, OAuth 2.0 and OpenID Connect, and the pitfalls of each.",
+  "prerequisites": ["stateless-services", "http-versions"],
+  "objectives": [
+    "Distinguish authentication from authorisation.",
+    "Compare server-side sessions with signed tokens (JWT), including revocation and storage.",
+    "Describe the OAuth 2.0 authorisation code flow with PKCE, and what OpenID Connect adds.",
+    "Store passwords and cookies safely, and recognise common attacks."
+  ],
+  "problem": [
+    { "type": "p", "text": "HTTP is stateless, so a server must be told who is calling on every request. **Authentication** answers 'who are you?'. **Authorisation** (next lesson) answers 'what may you do?'. The design must prove identity, keep it across requests, let users sign in with other providers, and still allow a stolen credential to be cut off." },
+    { "type": "callout", "text": "Do not build authentication yourself if you can avoid it. Use a mature identity provider or library, and spend your effort on using it correctly." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 240, "alt": "A user signs in with a password. The server issues either a session id cookie that refers to server-side session data, or a signed token carrying the identity. Later requests present the cookie or token.", "caption": "After login, the browser presents proof on every request: an opaque id or a signed token.",
+      "nodes": [
+        { "id": "u", "label": "User", "x": 10, "y": 90, "w": 90 },
+        { "id": "a", "label": "Auth service", "sub": "verifies password or provider", "x": 170, "y": 90, "w": 200, "h": 54, "kind": "accent" },
+        { "id": "s", "label": "Session store", "sub": "id: user, expiry", "x": 450, "y": 20, "w": 170 },
+        { "id": "t", "label": "Signed token", "sub": "user, expiry, signature", "x": 450, "y": 160, "w": 170 }
+      ],
+      "edges": [ { "from": "u", "to": "a", "label": "login" }, { "from": "a", "to": "s", "label": "option A" }, { "from": "a", "to": "t", "label": "option B" } ] },
+    { "type": "h", "text": "Passwords" },
+    { "type": "p", "text": "Never store passwords, or reversible encryptions of them. Store a **salted, slow hash** made with an algorithm designed for passwords (**Argon2id**, bcrypt or scrypt). The salt is random per user, defeating precomputed tables, and the slowness makes guessing expensive. Add rate limiting and lockout on login, and consider multi-factor authentication, since passwords leak and are reused." },
+    { "type": "h", "text": "Server-side sessions" },
+    { "type": "p", "text": "After login, the server creates a random, unguessable **session id**, stores `id → user, expiry` in a shared store (Redis or a database), and sends the id in a cookie. Each request looks the id up. Strengths: it can be **revoked instantly** (delete it), and the cookie holds no data. Costs: a lookup per request, and a store that must be highly available." },
+    { "type": "h", "text": "Signed tokens (JWT)" },
+    { "type": "p", "text": "A **JSON Web Token** carries claims (user id, expiry, roles) and a **signature**. Any server with the verification key can check it **without a lookup**, which suits stateless services and calls between services. Costs: it cannot be revoked before it expires unless you keep a deny list, so use **short lifetimes** (minutes) with a longer-lived **refresh token** stored and revocable on the server. Never put secrets in a JWT, since the payload is readable (it is signed, not encrypted). Always verify the signature, the algorithm, the expiry and the audience." },
+    { "type": "h", "text": "OAuth 2.0 and OpenID Connect" },
+    { "type": "p", "text": "**OAuth 2.0** lets a user grant an application limited access to their data at another service, **without giving it their password**. **OpenID Connect (OIDC)** adds an identity layer on top, which is how 'Sign in with Google' works. The recommended flow for web and mobile apps is the **authorisation code flow with PKCE**:" },
+    { "type": "steps", "items": [
+      "The app redirects the user to the provider with a random **state** (against CSRF) and a **code challenge** (PKCE).",
+      "The user signs in at the provider and approves the requested **scopes**.",
+      "The provider redirects back with a short-lived **authorisation code**.",
+      "The app exchanges the code, together with the **code verifier**, for an **access token** (and an ID token under OIDC, and optionally a refresh token), directly with the provider's token endpoint.",
+      "The app calls APIs with the access token and validates the ID token to learn who the user is."
+    ] },
+    { "type": "h", "text": "Cookie and browser safety" },
+    { "type": "list", "items": [
+      "Set cookies `HttpOnly` (not readable by scripts), `Secure` (HTTPS only) and `SameSite=Lax` or `Strict` to limit cross-site sending.",
+      "Defend against **CSRF** with SameSite cookies and anti-forgery tokens, and against **XSS** with output escaping and a Content Security Policy.",
+      "Regenerate the session id at login to prevent **session fixation**."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**A web app and its API** supporting 'Sign in with Google' and a mobile client." },
+    { "type": "steps", "items": [
+      "The web app uses the authorisation code flow with PKCE against Google. It validates the returned ID token and creates its own **session** (an opaque id in an HttpOnly, Secure, SameSite cookie), stored in Redis with a 7 day sliding expiry. Logging out or banning a user deletes the session at once.",
+      "For the mobile app and internal service calls, the auth service issues **access tokens** (JWT, 10 minute lifetime) and a refresh token stored hashed in the database. Services verify tokens locally with the public key, with no network call.",
+      "A laptop is stolen. The user clicks 'sign out everywhere', which deletes their sessions and refresh tokens. Existing access tokens stop working within 10 minutes at most, and sensitive actions also require a recent re-authentication.",
+      "Signing keys are rotated regularly. Tokens include a key id, and services fetch the current public keys from a JWKS endpoint."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Server-side sessions", "gain": "Instant revocation and tiny cookies.", "cost": "A lookup per request and a highly available store." },
+    { "choice": "JWT access tokens", "gain": "Stateless verification and good fit for service-to-service calls.", "cost": "Hard to revoke, and larger requests." },
+    { "choice": "Short token lifetime", "gain": "Smaller window for stolen tokens.", "cost": "More refreshes and more auth traffic." },
+    { "choice": "Delegating login to a provider", "gain": "Less password risk and easier sign-up.", "cost": "Dependence on the provider and a more complex flow." }
+  ],
+  "failures": [
+    { "scenario": "Stolen token or cookie", "impact": "An attacker acts as the user until the credential expires.", "mitigation": "HttpOnly and Secure cookies, short lifetimes, rotating refresh tokens and anomaly detection." },
+    { "scenario": "JWT validation mistakes", "impact": "Accepting unsigned tokens, the wrong algorithm or another service's token lets attackers forge identities.", "mitigation": "Use a vetted library, pin algorithms, and check issuer, audience and expiry." },
+    { "scenario": "Weak password storage", "impact": "A database leak reveals all passwords.", "mitigation": "Argon2id or bcrypt with per-user salts, plus breach detection and MFA." },
+    { "scenario": "Open redirect or missing state in OAuth", "impact": "Codes can be stolen or login CSRF succeeds.", "mitigation": "Exact redirect URI matching, state, and PKCE." }
+  ],
+  "realWorld": [
+    { "tech": "Auth0, Okta, Keycloak and Amazon Cognito", "usage": "Identity providers handling login, MFA, OAuth and OIDC." },
+    { "tech": "Google, GitHub and Microsoft sign-in", "usage": "OAuth 2.0 and OpenID Connect providers used for 'Sign in with...'." },
+    { "tech": "OWASP guidance", "usage": "Cheat sheets for session management, password storage and JWT handling." }
+  ],
+  "interview": {
+    "expect": [
+      "How would you design authentication for this system?",
+      "Sessions or JWTs, and how do you revoke access?",
+      "How does OAuth work?"
+    ],
+    "listenFor": [
+      "You separate authentication from authorisation.",
+      "You describe revocation and token lifetime trade-offs.",
+      "You mention password hashing, cookie flags and PKCE."
+    ]
+  },
+  "quiz": [
+    { "q": "Why use a slow, salted hash such as Argon2id for passwords?", "choices": ["To make guessing expensive and defeat precomputed tables","To make logins faster","To allow password recovery","To compress data"], "answer": 0, "why": "Slowness raises the cost of brute force, and a per-user salt makes every hash unique." },
+    { "q": "What is the main drawback of JWT access tokens?", "choices": ["They cannot carry a user id","They cannot be signed","They need a database lookup each time","They are hard to revoke before expiry"], "answer": 3, "why": "Servers verify them without remembering them, so cancelling one early needs a deny list or short lifetimes." },
+    { "q": "What does PKCE protect against in the authorisation code flow?", "choices": ["Slow networks","A stolen authorisation code being redeemed by an attacker","Password reuse","Cookie size"], "answer": 1, "why": "The code can only be exchanged by whoever holds the original verifier, so an intercepted code is useless." },
+    { "q": "Which cookie attribute stops page scripts reading the cookie?", "choices": ["Secure","SameSite","HttpOnly","Path"], "answer": 2, "why": "HttpOnly hides the cookie from JavaScript, limiting theft through cross-site scripting." }
+  ],
+  "related": { "concepts": ["authentication", "JWT", "OAuth 2.0", "OIDC"] },
+  "references": [
+    { "title": "RFC 6749: The OAuth 2.0 Authorization Framework", "url": "https://www.rfc-editor.org/rfc/rfc6749", "note": "the base specification", "checked": "2026-11-30" },
+    { "title": "RFC 7636: Proof Key for Code Exchange (PKCE)", "url": "https://www.rfc-editor.org/rfc/rfc7636", "note": "protecting the code flow", "checked": "2026-11-30" },
+    { "title": "OWASP Password Storage Cheat Sheet", "url": "https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html", "note": "current hashing recommendations", "checked": "2026-11-30" }
+  ],
+  "video": null
+}

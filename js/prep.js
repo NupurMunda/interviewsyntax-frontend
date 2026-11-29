@@ -1,5 +1,8 @@
 import { $, api, el, errorMessage, formatDay, initTheme, isRecent, link, markNav, plural, showLoading, showStatus, track } from './common.js?v=15';
-import { attachCompany, attachProgress } from './account.js?v=15';
+import { attachCompany, attachProgress, lessonStatus, watchProgress } from './account.js?v=15';
+import { loadCatalog } from './course/catalog.js';
+import { renderFoundations } from './course/foundations.js';
+import { progress as lessonProgress } from './course/progress.js';
 
 const PAGE_SIZE = 50;
 const SECTIONS = {
@@ -15,6 +18,7 @@ const SECTIONS = {
 const kind = location.pathname.split('/')[2] ?? '';
 const root = $('prep');
 const state = { topic: '', company: '', page: 0, loaded: 0 };
+let catalog = null; // the Foundations course index (system design page only); null if it could not be loaded
 
 function selectField(label, allLabel, choices, onChange) {
   const wrapper = el('label', 'field', label);
@@ -45,8 +49,23 @@ function titleRow(item, titleNode) {
   return row;
 }
 
+// The Foundations lessons that teach what this question needs (from course/index.json, so the two directions cannot drift apart).
+function lessonChips(item) {
+  const lessons = catalog?.lessonsForQuestion(item.id) ?? [];
+  if (!lessons.length) return null;
+  const row = el('div', 'chips');
+  row.append(el('span', 'muted small', 'Foundations:'));
+  for (const lesson of lessons) {
+    const a = el('a', 'chip', `${lesson.title}${lessonProgress.isDone(lesson.slug) ? ' ✓' : ''}`);
+    a.href = `/learn/${lesson.slug}`;
+    row.append(a);
+  }
+  return row;
+}
+
 function linkedQuestion(item) {
   const li = el('li');
+  li.id = `q-${item.id}`;
   attachProgress(li, { type: 'system_design', id: item.id, title: item.title }, (node) => li.append(node));
   li.append(titleRow(item, el('span', 'qtitle', item.title)));
   if (item.summary) li.append(el('p', 'muted qsum', item.summary));
@@ -55,6 +74,8 @@ function linkedQuestion(item) {
     for (const c of item.concepts) chips.append(el('span', 'chip', c));
     li.append(chips);
   }
+  const lessonRow = lessonChips(item);
+  if (lessonRow) li.append(lessonRow);
   if (!item.links.length) {
     li.append(el('span', 'muted', 'No solution links collected yet.'));
     return li;
@@ -98,6 +119,7 @@ async function load() {
     showStatus(root, errorMessage(error), load);
     return;
   }
+  if (kind === 'system-design') catalog = await loadCatalog().catch(() => null);
   const progress = el('p', 'muted mono');
   const list = el('ul', kind === 'system-design' ? 'qs numbered' : 'qs');
   const status = el('div');
@@ -147,9 +169,44 @@ async function load() {
   parts.push(controls);
   const card = el('section', 'card');
   card.append(progress, list, status, more);
-  root.replaceChildren(...parts, card);
+  if (kind === 'system-design' && catalog) root.replaceChildren(...parts.slice(0, 2), ...withFoundations(controls, card));
+  else root.replaceChildren(...parts, card);
   Object.assign(state, { topic: '', company: '', page: 1 });
   render(first, true);
+  if (location.hash.startsWith('#q-')) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+}
+
+// System design page: two sections. Foundations (the course) comes first and is the default; Practice questions is the original list.
+function withFoundations(controls, card) {
+  const practice = el('div', 'stack');
+  const foundations = el('div', 'stack');
+  foundations.hidden = true;
+  renderFoundations(foundations, catalog, { statusOf: lessonStatus, watch: watchProgress });
+  const tabs = el('div', 'seg');
+  tabs.setAttribute('role', 'group');
+  tabs.setAttribute('aria-label', 'Section');
+  const buttons = {};
+  const wanted = () => (location.hash === '#practice' || location.hash.startsWith('#q-') ? 'practice' : 'foundations');
+  const show = (name) => {
+    for (const [key, b] of Object.entries(buttons)) b.setAttribute('aria-pressed', String(key === name));
+    practice.hidden = name !== 'practice';
+    foundations.hidden = name !== 'foundations';
+  };
+  const choose = (name) => {
+    show(name);
+    history.replaceState(null, '', name === 'practice' ? '#practice' : location.pathname + location.search);
+  };
+  for (const [name, text] of [['foundations', 'Foundations course'], ['practice', 'Practice questions']]) {
+    const b = el('button', 'btn', text);
+    b.type = 'button';
+    b.addEventListener('click', () => choose(name));
+    buttons[name] = b;
+    tabs.append(b);
+  }
+  practice.append(controls, card);
+  show(wanted());
+  addEventListener('hashchange', () => show(wanted()));
+  return [tabs, foundations, practice];
 }
 
 initTheme();

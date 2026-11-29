@@ -1,0 +1,100 @@
+{
+  "slug": "api-and-data-model",
+  "title": "Sketching the API and data model",
+  "module": "interview-framework",
+  "level": "core",
+  "minutes": 12,
+  "written": "2026-11-30",
+  "summary": "Turning requirements into a concrete interface and a few core entities, with keys and access patterns, before drawing boxes.",
+  "prerequisites": ["interview-steps", "api-styles", "data-modelling"],
+  "objectives": [
+    "Write a minimal, consistent API for the core features, with parameters and responses.",
+    "Identify core entities, their keys and relationships.",
+    "Choose a store from the access patterns.",
+    "Use the API and data model to drive the rest of the design."
+  ],
+  "problem": [
+    { "type": "p", "text": "Boxes and arrows are vague until you say what flows between them. An API makes the contract concrete: what a client asks and what it gets. A data model says what is stored and how it is looked up. Together they expose the hard parts of the problem early (what is the key? what is the heaviest query?) and make the architecture follow from facts instead of habit." },
+    { "type": "callout", "text": "Do this in about five minutes. A few endpoints and three or four entities are enough. The goal is to expose the hardest access pattern, not to write a specification." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 200, "alt": "Requirements lead to an API with a handful of endpoints and a data model with a few entities, which together determine the access patterns and the choice of storage.", "caption": "Requirements to interface to data to storage choices.",
+      "nodes": [
+        { "id": "r", "label": "Requirements", "x": 10, "y": 70, "w": 120 },
+        { "id": "a", "label": "API", "sub": "endpoints, params", "x": 170, "y": 20, "w": 140 },
+        { "id": "d", "label": "Data model", "sub": "entities, keys", "x": 170, "y": 120, "w": 140 },
+        { "id": "p", "label": "Access patterns", "x": 360, "y": 70, "w": 140, "kind": "accent" },
+        { "id": "s", "label": "Storage", "x": 540, "y": 70, "w": 90 }
+      ],
+      "edges": [ { "from": "r", "to": "a" }, { "from": "r", "to": "d" }, { "from": "a", "to": "p" }, { "from": "d", "to": "p" }, { "from": "p", "to": "s" } ] },
+    { "type": "h", "text": "Sketch the API" },
+    { "type": "list", "items": [
+      "List **one call per core feature**, using resource-style names: `POST /posts`, `GET /users/{id}/feed?cursor=...&limit=20`, `POST /users/{id}/follow`.",
+      "Give each call its **inputs and outputs** briefly, and mention pagination, authentication and idempotency where they matter.",
+      "Choose the **style** (REST, gRPC for internal calls, WebSocket for push) with a one-line reason.",
+      "Keep it **small**. Five to eight calls are enough. Do not define every field."
+    ] },
+    { "type": "h", "text": "Sketch the data model" },
+    { "type": "steps", "items": [
+      "Name the **entities** (user, post, follow, message) and what uniquely identifies each.",
+      "Write the key **fields** that matter for the design (ids, timestamps, owner, status), not every column.",
+      "Mark **relationships** and cardinalities (one user, many posts; many-to-many follows).",
+      "List the **access patterns** in order of frequency: 'get a user's latest 20 posts', 'who follows me', 'get a post by id'.",
+      "Pick **keys and indexes** that make those patterns cheap, and then choose the **store** that fits them (relational for transactions and joins, key-value or wide-column for huge simple lookups, object storage for blobs)."
+    ] },
+    { "type": "h", "text": "Why this matters" },
+    { "type": "p", "text": "The heaviest access pattern usually decides the architecture. 'Get a user's feed' is a read of many posts across many authors, which points to precomputed feeds or fan-out. 'Look up a link by short code' is a pure key lookup, which points to a key-value design with a cache. Saying this out loud links your data model to your high-level design, and shows you understand why each component exists." }
+  ],
+  "example": [
+    { "type": "p", "text": "**A short-text social feed.**" },
+    { "type": "steps", "items": [
+      "**API:** `POST /posts {text}` returns the post id. `GET /feed?cursor&limit` returns posts from followed accounts, newest first, cursor-paginated. `POST /follow/{userId}`, `DELETE /follow/{userId}`. `GET /users/{id}/posts`. Authentication by bearer token.",
+      "**Entities:** `User(id, name, ...)`, `Post(id, author_id, text, created_at)`, `Follow(follower_id, followee_id, created_at)`.",
+      "**Access patterns:** (1) read the home feed: very frequent, latency critical. (2) create a post: far less frequent. (3) fetch a user's posts. (4) get a user's followers and followees.",
+      "**Keys:** `Post` partitioned by `author_id` with `created_at` as the sort key serves (3). `Follow` is stored in two directions, by `follower_id` and by `followee_id`, to serve both lookups.",
+      "**Consequence:** (1) is the hard one. Computing the feed at read time means querying many authors' posts and merging them, which is slow. That drives the deep dive on precomputing feeds (fan-out on write) and its trade-offs for accounts with millions of followers."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "A small, focused API", "gain": "Clear and fast to explain.", "cost": "Leaves out edge cases, so say what you omitted." },
+    { "choice": "A detailed schema", "gain": "Precise.", "cost": "Burns time on fields that do not affect the design." },
+    { "choice": "Denormalised, query-driven tables", "gain": "Fast reads for the main patterns.", "cost": "Duplicated data and heavier writes." },
+    { "choice": "REST for external, gRPC internally", "gain": "Fits each audience.", "cost": "Two styles to maintain." }
+  ],
+  "failures": [
+    { "scenario": "Designing storage before access patterns", "impact": "The schema cannot answer the most frequent query efficiently.", "mitigation": "List access patterns first, then choose keys and stores." },
+    { "scenario": "Unbounded list endpoints", "impact": "A call that returns everything times out or overloads the system.", "mitigation": "Pagination with limits on every list." },
+    { "scenario": "No idempotency on writes", "impact": "Retries create duplicates.", "mitigation": "Mention idempotency keys on create endpoints." },
+    { "scenario": "Overspecifying", "impact": "Time runs out before the architecture.", "mitigation": "Keep to core entities and the fields that matter." }
+  ],
+  "realWorld": [
+    { "tech": "OpenAPI specifications", "usage": "Teams define the API contract first and generate documentation and clients from it." },
+    { "tech": "Access-pattern-driven design in DynamoDB and Cassandra", "usage": "Tables are designed per query, with partition and sort keys chosen up front." },
+    { "tech": "Entity-relationship diagrams", "usage": "A common way to communicate the core entities and their relationships." }
+  ],
+  "interview": {
+    "expect": [
+      "What would the API look like?",
+      "What are the main entities and how do you store them?",
+      "Which query is the most important, and how is it served?"
+    ],
+    "listenFor": [
+      "A concise API covering core features with pagination.",
+      "Access patterns listed before keys and stores are chosen.",
+      "The hardest read or write identified early."
+    ]
+  },
+  "quiz": [
+    { "q": "What should drive the choice of keys and indexes?", "choices": ["Alphabetical order", "The access patterns, ordered by frequency", "Random choice", "The number of entities"], "answer": 1, "why": "Keys and indexes should make the most frequent and critical queries cheap." },
+    { "q": "Why store follow relationships in two directions?", "choices": ["To waste space", "To serve both 'who do I follow' and 'who follows me' efficiently", "To avoid indexes", "For encryption"], "answer": 1, "why": "Each direction is a different access pattern, and a table keyed one way makes the other query expensive." },
+    { "q": "How many API calls should you sketch in an interview?", "choices": ["None", "A handful covering the core features", "Every possible call", "Only one"], "answer": 1, "why": "Five to eight calls capture the contract without consuming the time you need for the design." },
+    { "q": "What does a list endpoint always need?", "choices": ["Pagination and a maximum limit", "No parameters", "A password", "A WebSocket"], "answer": 0, "why": "Without bounds, one request can return unbounded data and overload clients and servers." }
+  ],
+  "related": { "concepts": ["API design", "data model", "access patterns"] },
+  "references": [
+    { "title": "OpenAPI Specification", "url": "https://spec.openapis.org/oas/latest.html", "note": "describing HTTP APIs", "checked": "2026-11-30" },
+    { "title": "Google API Design Guide", "url": "https://cloud.google.com/apis/design", "note": "resource-oriented design", "checked": "2026-11-30" },
+    { "title": "AWS DynamoDB: Data modeling foundations", "url": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/data-modeling-foundations.html", "note": "starting from access patterns", "checked": "2026-11-30" }
+  ],
+  "video": null
+}

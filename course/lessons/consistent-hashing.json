@@ -1,0 +1,129 @@
+{
+  "slug": "consistent-hashing",
+  "title": "Consistent hashing",
+  "module": "distributed-systems",
+  "level": "core",
+  "minutes": 20,
+  "written": "2026-11-29",
+  "summary": "Spread keys over servers so that adding or removing a server moves only a small share of them.",
+  "prerequisites": ["partial-failure", "sharding-and-partitioning"],
+  "objectives": [
+    "Explain why `hash(key) mod N` breaks when the number of servers changes, and quantify it.",
+    "Describe the hash ring, how a key finds its server, and why only neighbouring keys move.",
+    "Use virtual nodes to balance load and to spread a failed server's work.",
+    "Connect the ring to replication, and name systems that use it or a close relative.",
+    "State its limits: hot keys, membership agreement, and the alternatives (rendezvous and jump hashing)."
+  ],
+  "problem": [
+    { "type": "p", "text": "One machine cannot hold all your data or serve all your traffic, so you split the keys across *N* servers: a cache cluster, a key-value store, a set of shards. The simplest rule is `server = hash(key) mod N`. It spreads keys evenly and needs no lookup table." },
+    { "type": "p", "text": "The trouble starts when *N* changes, which it does constantly: you add a server for growth, or lose one to a crash. A key stays on its server only if `hash mod N` equals `hash mod (N + 1)`, which is true for about **1 key in N + 1**. Going from 4 servers to 5, roughly **80%** of keys get a new home." },
+    { "type": "list", "items": [
+      "**For a cache**, 80% of lookups suddenly miss and fall through to the database all at once.",
+      "**For a data store**, 80% of the data would have to be copied between machines before the cluster is correct again."
+    ] },
+    { "type": "p", "text": "What we want: adding a server should move only about 1 / (N + 1) of the keys, all of them to the new server, and removing a server should move only that server's keys." },
+    { "type": "callout", "text": "Consistent hashing does not make data movement free. It makes the movement proportional to the change, which is the least that is possible." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 250, "alt": "A client library holds the hash ring and decides which of three servers owns each key, then sends the request straight to that server.", "caption": "The ring is just data: a sorted list of points plus the owner of each. Clients, a proxy or a coordinator can hold it, as long as they all agree on it.",
+      "nodes": [
+        { "id": "client", "label": "Client", "x": 10, "y": 100, "w": 110 },
+        { "id": "ring", "label": "Hash ring", "sub": "membership and points", "x": 190, "y": 90, "w": 170, "h": 60, "kind": "accent" },
+        { "id": "a", "label": "Server A", "x": 480, "y": 15, "w": 130 },
+        { "id": "b", "label": "Server B", "x": 480, "y": 100, "w": 130 },
+        { "id": "c", "label": "Server C", "x": 480, "y": 185, "w": 130 }
+      ],
+      "edges": [
+        { "from": "client", "to": "ring", "label": "get(key)" },
+        { "from": "ring", "to": "a" },
+        { "from": "ring", "to": "b", "label": "owner" },
+        { "from": "ring", "to": "c" }
+      ] },
+    { "type": "h", "text": "The ring" },
+    { "type": "steps", "items": [
+      "Pick a hash function with a large output, for example 32 or 64 bits, and imagine all its outputs laid out on a circle: after the largest value comes 0 again.",
+      "Hash each server's name onto the circle. Each server now owns a **point**.",
+      "To find a key's server, hash the key onto the circle and walk **clockwise** to the first server point. That server owns the key.",
+      "If you pass the last point, wrap around to the first."
+    ] },
+    { "type": "code", "text": "ring = sorted list of (position, server)       // the server points\n\nowner(key):\n  p = hash(key)\n  i = first index in ring with position >= p  // binary search\n  return ring[i mod length(ring)].server" },
+    { "type": "h", "text": "Why so little moves" },
+    { "type": "p", "text": "When a server joins, its point lands between two existing points. It takes over only the keys between its predecessor and itself, which used to belong to its clockwise neighbour. Every other key keeps its owner. When a server leaves, its keys go to its clockwise neighbour and nothing else moves. On average, the share of keys that move when the (N + 1)th server joins is about 1 / (N + 1)." },
+    { "type": "h", "text": "Virtual nodes" },
+    { "type": "p", "text": "With one point per server the points fall at random, so the arcs are uneven: some servers get far more keys than others. Worse, when a server fails, its entire arc goes to one neighbour, which may then overload and fail too. The fix is to give every server many points, called **virtual nodes**, by hashing names like `A#0`, `A#1`, `A#2`. Then:" },
+    { "type": "list", "items": [
+      "Load evens out, because each server owns many small arcs and their sum varies much less.",
+      "A new server takes a little from every existing server, not a lot from one.",
+      "A crashed server's keys are spread over many survivors.",
+      "A bigger machine can be given more points than a smaller one."
+    ] },
+    { "type": "h", "text": "Replication" },
+    { "type": "p", "text": "To keep each key on *R* servers, store it on the owner and on the next *R* − 1 **distinct** servers clockwise. Skip points that belong to a server already in the list, so replicas land on different machines (and, with care, different racks or zones). Dynamo-style stores call this the preference list." },
+    { "type": "p", "text": "Try it below, using 120 keys. Step through the tour, then try 1 point per server versus 32, and crash the busiest server. Compare the two bars for how many keys moved." },
+    { "type": "scene", "ref": "ring" }
+  ],
+  "example": [
+    { "type": "p", "text": "**A cache cluster grows from 4 to 5 servers.** Traffic is 100,000 reads per second with a 95% hit ratio, so the database normally sees about 5,000 per second." },
+    { "type": "steps", "items": [
+      "**With hash mod N:** about 80% of keys now map to a different server and miss. The hit ratio falls to roughly `0.95 × 0.2 = 19%`, so the database suddenly sees about 81,000 reads per second, around 16 times normal.",
+      "**With consistent hashing:** about 20% of keys move, all of them to the new server. The hit ratio falls to roughly `0.95 × 0.8 = 76%`, so the database sees about 24,000 reads per second, around 5 times normal. This is still a bump, so add servers off-peak or warm the new one, but it is survivable.",
+      "**Ring design:** 150 virtual nodes per server gives 750 points. A lookup is a binary search over a sorted array, about 10 comparisons.",
+      "**In a replicated store (R = 3):** the new server streams the ranges it now owns from the servers that held them, while those servers keep serving until the hand-over is finished."
+    ] },
+    { "type": "callout", "tone": "warn", "text": "These figures assume moved keys miss until reloaded and that traffic is spread evenly over keys. Real traffic is skewed, so measure before you rely on them." }
+  ],
+  "tradeoffs": [
+    { "choice": "More virtual nodes per server", "gain": "Better balance and smoother failure and rebalancing.", "cost": "A larger ring to store and keep in sync, and more ranges to track and stream." },
+    { "choice": "Few virtual nodes", "gain": "A tiny ring and simple operations.", "cost": "Uneven load, and a failed server dumps everything on one neighbour." },
+    { "choice": "Ring vs `hash mod N`", "gain": "Minimal data movement when the server set changes.", "cost": "You must maintain and distribute the ring. Mod N is stateless and fine if N never changes." },
+    { "choice": "Rendezvous (highest random weight) hashing", "gain": "No ring structure: score every server for the key and take the highest. Even load without virtual nodes and minimal movement.", "cost": "Each lookup costs O(N), so it suits small server sets." },
+    { "choice": "Jump consistent hash", "gain": "Needs no memory and balances almost perfectly.", "cost": "Servers must be numbered 0 to N − 1 and can only be added or removed at the end, so it suits shards, not caches with arbitrary failures." },
+    { "choice": "Clients hold the ring vs a coordinator", "gain": "Clients avoid an extra hop.", "cost": "Every client must get membership changes quickly, or requests are misrouted." }
+  ],
+  "failures": [
+    { "scenario": "A server crashes", "impact": "Its keys move to the clockwise neighbours. With one point per server that is a single neighbour, which can be overloaded and fail next (a cascade).", "mitigation": "Use virtual nodes, keep capacity headroom, and consider a bounded-load variant that caps how much any one server takes." },
+    { "scenario": "Hot key", "impact": "A very popular key lives on one server regardless of how well the rest is balanced. Consistent hashing balances keys, not load.", "mitigation": "Replicate the hot key, put a cache in front, or split it into several keys with a suffix." },
+    { "scenario": "Clients disagree about membership", "impact": "Two clients hold different rings and send the same key to different servers, causing misses, duplicates or lost writes.", "mitigation": "Version the membership, distribute it through a coordination service or gossip, and let servers redirect requests for ranges they do not own." },
+    { "scenario": "Rebalance storm", "impact": "Streaming many ranges at once saturates disks and the network and slows normal traffic.", "mitigation": "Throttle streaming, add servers one at a time, and keep serving from the old owner until the new one is ready." },
+    { "scenario": "Weak or inconsistent hash", "impact": "A poor hash clusters points and keys, or clients using different hash functions disagree about owners.", "mitigation": "Use one well-mixed non-cryptographic hash (such as MurmurHash or xxHash) everywhere." },
+    { "scenario": "A flapping server", "impact": "A server that repeatedly drops out and rejoins keeps triggering key movement.", "mitigation": "Use a failure detector with some patience, and prefer hinted hand-off for short outages instead of reshuffling ownership." }
+  ],
+  "realWorld": [
+    { "tech": "Amazon Dynamo", "usage": "The 2007 paper partitions data with consistent hashing and virtual nodes, and replicates each key to the next nodes on the ring (the preference list)." },
+    { "tech": "Apache Cassandra", "usage": "Each node owns token ranges on a ring, and virtual nodes are a configurable number of tokens per node." },
+    { "tech": "Memcached clients", "usage": "Client libraries commonly use consistent hashing (the \"ketama\" scheme) to choose a cache server, so a changed pool does not flush the whole cache." },
+    { "tech": "Load balancers (Maglev, Envoy)", "usage": "Google's Maglev uses a consistent-hashing variant to keep connections on the same backend when the backend set changes. Envoy offers ring hash and Maglev policies." },
+    { "tech": "Redis Cluster (a close relative)", "usage": "It does not use a ring. It splits keys into 16,384 fixed hash slots and assigns slots to nodes, moving slots when nodes change, which gives similar minimal movement." }
+  ],
+  "interview": {
+    "expect": [
+      "How would you shard a key-value store or a cache across many servers?",
+      "What happens when you add or remove a node?",
+      "Why virtual nodes?",
+      "How do you replicate data on a ring, and what about hot keys?"
+    ],
+    "listenFor": [
+      "You first show why `hash mod N` fails, with the number, and then state the property you want: minimal movement.",
+      "You mention virtual nodes before being asked, and say what they fix.",
+      "You know that it balances keys, not load, and have a plan for hot keys.",
+      "You raise how every client learns about membership changes, and what happens while they disagree."
+    ]
+  },
+  "quiz": [
+    { "q": "With `hash(key) mod N`, you go from 4 servers to 5. About what fraction of keys change server?", "choices": ["20%", "50%", "80%", "100%"], "answer": 2, "why": "A key stays only if `hash mod 4` equals `hash mod 5`, which happens for about 1 key in 5. So roughly 4 in 5, or 80%, move." },
+    { "q": "A new server joins a consistent-hash ring. Which keys move?", "choices": ["All keys are re-hashed", "Only keys between the new server's point and its predecessor, taken from its clockwise neighbour", "Half the keys on every server", "Only keys that were recently written"], "answer": 1, "why": "The new point splits one arc in two. Keys in the part before the new point now reach it first, so only those change owner, and they all move to the new server." },
+    { "q": "Why do virtual nodes help when a server crashes?", "choices": ["They make the hash function faster", "They remove the need for replication", "They stop hot keys", "The crashed server's keys spread across many servers instead of all landing on one neighbour"], "answer": 3, "why": "Each server owns many small arcs, so after a crash each arc passes to a different neighbour. No single survivor takes the whole load." },
+    { "q": "One celebrity key gets half of all traffic. Does consistent hashing fix the overload?", "choices": ["Yes, it spreads every key evenly", "No: it balances keys, not load, so replicate or cache that key", "Yes, but only with more virtual nodes", "No, because the ring cannot store popular keys"], "answer": 1, "why": "A key still has exactly one owner on the ring. Balancing a hot key needs extra copies, a cache in front, or splitting the key." }
+  ],
+  "related": { "concepts": ["consistent hashing", "virtual nodes", "sharding"] },
+  "references": [
+    { "title": "Karger et al., Consistent hashing and random trees (STOC 1997)", "url": "https://dl.acm.org/doi/10.1145/258533.258660", "note": "the original paper", "checked": "2026-11-29" },
+    { "title": "DeCandia et al., Dynamo: Amazon's highly available key-value store (SOSP 2007)", "url": "https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf", "note": "virtual nodes and preference lists in practice", "checked": "2026-11-29" },
+    { "title": "Lamping and Veach, A fast, minimal memory, consistent hash algorithm (2014)", "url": "https://arxiv.org/abs/1406.2294", "note": "jump consistent hash", "checked": "2026-11-29" },
+    { "title": "Mirrokni, Thorup and Zadimoghaddam, Consistent hashing with bounded loads (2016)", "url": "https://arxiv.org/abs/1608.01350", "note": "capping the load per server", "checked": "2026-11-29" },
+    { "title": "Eisenbud et al., Maglev: a fast and reliable software network load balancer (NSDI 2016)", "url": "https://research.google/pubs/maglev-a-fast-and-reliable-software-network-load-balancer/", "note": "consistent hashing in a load balancer", "checked": "2026-11-29" },
+    { "title": "Apache Cassandra documentation: Dynamo", "url": "https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html", "note": "token rings and virtual nodes in a real database", "checked": "2026-11-29" },
+    { "title": "Redis Cluster specification", "url": "https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/", "note": "hash slots, the fixed-slot alternative", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

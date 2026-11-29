@@ -1,0 +1,100 @@
+{
+  "slug": "back-of-envelope-estimation",
+  "title": "Back-of-envelope estimation",
+  "module": "orientation",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-29",
+  "summary": "Turn vague requirements into rough numbers for traffic, storage and bandwidth, fast enough to use them in an interview.",
+  "prerequisites": ["latency-and-throughput"],
+  "objectives": [
+    "Convert users and usage into requests per second, with peak factors.",
+    "Estimate storage over several years, including replication.",
+    "Estimate bandwidth and the number of servers needed.",
+    "Round sensibly, state assumptions out loud, and sanity-check the result."
+  ],
+  "problem": [
+    { "type": "p", "text": "Before choosing components you need to know the size of the problem. A system serving 10,000 users and one serving 100 million need different designs. An estimate does not need to be precise; it needs to be right to within a factor of two or three, and to be **traceable**: every number comes from a stated assumption." },
+    { "type": "p", "text": "In an interview, estimation also shows how you think. You say your assumptions, do simple arithmetic and use the result to justify choices, such as 'this fits on one database node' or 'this needs sharding'." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 150, "alt": "Estimation flow: users and usage give requests per second, which give servers; the data per request gives storage and bandwidth.", "caption": "Start from users, derive traffic, then data, then machines.",
+      "nodes": [
+        { "id": "u", "label": "Users", "sub": "and actions each", "x": 10, "y": 50, "w": 110 },
+        { "id": "q", "label": "Requests", "sub": "per second, peak", "x": 170, "y": 50, "w": 120 },
+        { "id": "s", "label": "Storage", "sub": "and bandwidth", "x": 340, "y": 50, "w": 120 },
+        { "id": "m", "label": "Machines", "sub": "and cost", "x": 510, "y": 50, "w": 120 }
+      ],
+      "edges": [ { "from": "u", "to": "q" }, { "from": "q", "to": "s" }, { "from": "s", "to": "m" } ] },
+    { "type": "h", "text": "Numbers worth memorising" },
+    { "type": "list", "items": [
+      "A day has about **86,400 seconds**, close enough to 100,000 for estimates. So 1 million requests a day is about 12 per second.",
+      "A month is about 2.5 million seconds. A year is about 30 million seconds (3 × 10^7).",
+      "Powers of two: 2^10 ≈ a thousand (KB), 2^20 ≈ a million (MB), 2^30 ≈ a billion (GB), 2^40 ≈ a trillion (TB).",
+      "Typical object sizes: a short text record about 1 KB, a metadata row a few hundred bytes, a compressed photo a few hundred KB to a few MB, a minute of video a few MB or more depending on quality."
+    ] },
+    { "type": "h", "text": "The method" },
+    { "type": "steps", "items": [
+      "**Clarify scale:** monthly or daily active users, and what each does per day.",
+      "**Average QPS** = total requests per day / 86,400. **Peak QPS** = average × a peak factor (2 to 5 is common, higher for spiky products).",
+      "**Read to write ratio:** reads are often 10 to 100 times writes in consumer products. Split QPS accordingly.",
+      "**Storage** = records per day × size per record × days kept × replication factor (often 3).",
+      "**Bandwidth** = QPS × size per response (incoming for writes, outgoing for reads).",
+      "**Servers** = peak QPS / QPS one server handles at a safe utilisation, with a minimum of 2 or 3 for availability.",
+      "**Sanity check:** compare with something you know. If your estimate says one machine serves a billion users, something is off."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**A photo-sharing app** with 50 million daily active users. Assume each user views 30 photos and uploads 0.5 photos a day. Average photo: 500 KB stored plus a 50 KB thumbnail." },
+    { "type": "steps", "items": [
+      "**Reads:** `50M × 30 = 1.5 billion` views a day, so `1.5e9 / 86,400 ≈ 17,000` per second on average. With a peak factor of 3, about **50,000 per second**.",
+      "**Writes:** `50M × 0.5 = 25 million` uploads a day, about **290 per second** on average, around 900 at peak. The read to write ratio is about 60 to 1.",
+      "**Storage per day:** `25M × 550 KB ≈ 14 TB`. Over 5 years: `14 TB × 365 × 5 ≈ 25 PB`, and about 75 PB with 3 copies. This is object-store territory, and certainly not a single database.",
+      "**Outgoing bandwidth at peak:** if views serve thumbnails of 50 KB, `50,000 × 50 KB = 2.5 GB/s`, about 20 Gbit/s. A CDN is clearly needed.",
+      "**Conclusion:** metadata fits in a sharded database, photos in object storage behind a CDN, and the read path must be cache-heavy. The estimate decided the architecture."
+    ] },
+    { "type": "callout", "text": "Rounding is a feature. Saying 'about 14 terabytes a day' is better than computing 13.75 and implying precision you do not have." }
+  ],
+  "tradeoffs": [
+    { "choice": "Rounding aggressively", "gain": "Quick arithmetic you can do out loud.", "cost": "Small systematic error. Fine, provided you state it is an estimate." },
+    { "choice": "Using the average", "gain": "Simple.", "cost": "Servers sized to the average fail at peak. Always apply a peak factor." },
+    { "choice": "Over-provisioning for peak", "gain": "Safety margin.", "cost": "Cost. Autoscaling can give peak capacity only when needed." },
+    { "choice": "Estimating too early or too long", "gain": "Confidence in sizing.", "cost": "Burns interview time. Spend a few minutes, then move on." }
+  ],
+  "failures": [
+    { "scenario": "Forgetting replication and overhead", "impact": "Storage is under-estimated by 3x or more, since copies, indexes and backups all take space.", "mitigation": "Multiply by the replication factor and add a margin for indexes and growth." },
+    { "scenario": "Ignoring peaks", "impact": "A system sized for the daily average falls over in the evening or on a launch day.", "mitigation": "Use a peak factor and ask about known spikes." },
+    { "scenario": "Unit mistakes", "impact": "Mixing bits and bytes, or KB and MB, changes the answer by 8 or 1,000 times.", "mitigation": "Write the units on every line and check the final one." },
+    { "scenario": "False precision", "impact": "A two-decimal answer built on guessed inputs suggests certainty you do not have.", "mitigation": "State assumptions, round, and describe how the answer would change if an assumption does." }
+  ],
+  "realWorld": [
+    { "tech": "Capacity planning at cloud providers", "usage": "Teams forecast demand from growth rates and per-user usage, then provision with headroom ahead of launches." },
+    { "tech": "Load tests", "usage": "A back-of-envelope number is checked against a load test, which measures what one server actually handles." },
+    { "tech": "Cost models", "usage": "Storage, egress and compute prices turn the same estimates into a monthly bill, which often settles design arguments." }
+  ],
+  "interview": {
+    "expect": [
+      "Estimate the traffic and storage for this system.",
+      "How many servers would you need?",
+      "How would this change if usage grew ten times?"
+    ],
+    "listenFor": [
+      "You state assumptions before computing.",
+      "You compute peak, not only average, and separate reads from writes.",
+      "You use the result to make a design decision, such as sharding or adding a CDN."
+    ]
+  },
+  "quiz": [
+    { "q": "About how many requests per second is 10 million requests a day?", "choices": ["1,200","12","115","11,500"], "answer": 2, "why": "10,000,000 / 86,400 is about 116. The shortcut of dividing by 100,000 gives 100, close enough for an estimate." },
+    { "q": "Why multiply the average QPS by a peak factor?", "choices": ["Traffic is uneven, and the system must handle the busiest period","Averages are always wrong","It makes estimates look precise","Servers cannot run at the average"], "answer": 0, "why": "Usage varies through the day and with events. Capacity has to meet the peak, or users see failures exactly when most are active." },
+    { "q": "You store 2 TB of new data per day with 3 replicas. About how much disk does one year need?", "choices": ["About 24 TB","About 730 TB","About 6 TB","About 2,200 TB"], "answer": 3, "why": "2 TB × 365 days = 730 TB, times 3 copies is about 2,190 TB, so roughly 2.2 PB. Forgetting the replication factor gives the 730 TB answer." },
+    { "q": "What is the best use of an estimate in an interview?", "choices": ["Showing you can multiply large numbers","Deciding whether a single database is enough or whether sharding and a CDN are needed","Replacing the design","Avoiding questions about trade-offs"], "answer": 1, "why": "Estimates matter because they change the design. A number that does not influence a decision is wasted time." }
+  ],
+  "related": { "concepts": ["capacity planning", "QPS", "storage estimate"] },
+  "references": [
+    { "title": "Jeff Dean: Numbers Everyone Should Know (summary in Designs, Lessons and Advice from Building Large Distributed Systems)", "url": "https://www.cs.cornell.edu/projects/ladis2009/talks/dean-keynote-ladis2009.pdf", "note": "the origin of the latency numbers", "checked": "2026-11-29" },
+    { "title": "Google SRE Book: Software engineering in SRE (capacity planning)", "url": "https://sre.google/sre-book/software-engineering-in-sre/", "note": "demand forecasting and provisioning", "checked": "2026-11-29" },
+    { "title": "Colin Scott: Latency numbers every programmer should know", "url": "https://colin-scott.github.io/personal_website/research/interactive_latency.html", "note": "how the numbers changed over time", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

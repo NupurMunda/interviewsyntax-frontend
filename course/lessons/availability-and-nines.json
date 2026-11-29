@@ -1,0 +1,101 @@
+{
+  "slug": "availability-and-nines",
+  "title": "Availability and the nines",
+  "module": "orientation",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-29",
+  "summary": "Measure how often a system works, translate 'nines' into minutes of downtime, and see how components combine.",
+  "prerequisites": ["latency-and-throughput"],
+  "objectives": [
+    "Define availability and convert between a percentage and allowed downtime.",
+    "Compute the availability of components in series and in parallel.",
+    "Relate availability to MTBF and MTTR, and see why fast recovery matters as much as rare failure.",
+    "Use error budgets to decide how much risk a team can take."
+  ],
+  "problem": [
+    { "type": "p", "text": "Everything fails eventually: disks, machines, networks, deployments and people. A system's **availability** is the fraction of time it is working correctly: `availability = uptime / (uptime + downtime)`. It is usually quoted in 'nines': 99.9% is three nines." },
+    { "type": "p", "text": "Each extra nine is ten times harder, and usually much more expensive. A design needs a stated availability target so that effort is spent where it matters, and not on making a rarely used admin page as reliable as the checkout." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 200, "alt": "Two layouts. In series, a request must pass through a load balancer, an application server and a database, so all must be up. In parallel, two copies of a component mean the service works if either is up.", "caption": "Series multiplies availabilities and lowers the total. Parallel redundancy raises it.",
+      "nodes": [
+        { "id": "a", "label": "Load balancer", "x": 10, "y": 20, "w": 130 },
+        { "id": "b", "label": "App server", "x": 190, "y": 20, "w": 120 },
+        { "id": "c", "label": "Database", "x": 360, "y": 20, "w": 110 },
+        { "id": "p1", "label": "Replica A", "x": 190, "y": 110, "w": 120 },
+        { "id": "p2", "label": "Replica B", "x": 360, "y": 110, "w": 120 }
+      ],
+      "edges": [ { "from": "a", "to": "b" }, { "from": "b", "to": "c" }, { "from": "p1", "to": "p2", "dashed": true } ] },
+    { "type": "h", "text": "What the nines mean" },
+    { "type": "list", "items": [
+      "**99%** (two nines): about 3.65 days of downtime a year.",
+      "**99.9%** (three nines): about 8.8 hours a year, or 43 minutes a month.",
+      "**99.99%** (four nines): about 53 minutes a year, or 4.3 minutes a month.",
+      "**99.999%** (five nines): about 5.3 minutes a year."
+    ] },
+    { "type": "h", "text": "Combining components" },
+    { "type": "list", "items": [
+      "**In series** (a request needs every one): multiply. Three components at 99.9% each give `0.999^3 ≈ 99.7%`. More dependencies mean lower availability.",
+      "**In parallel** (any one is enough): the service is down only if all are down, so `1 − (1 − a)^n`. Two replicas at 99% each give `1 − 0.01^2 = 99.99%`, but only if failures are **independent** (not the same rack, power feed or bug)."
+    ] },
+    { "type": "h", "text": "MTBF, MTTR and recovery" },
+    { "type": "p", "text": "`availability = MTBF / (MTBF + MTTR)`, where MTBF is the mean time between failures and MTTR is the mean time to recover. You can improve availability by failing less often **or** by recovering faster. Automatic failover, quick rollbacks and good alerts shrink MTTR, and in practice that is often the cheaper lever." },
+    { "type": "h", "text": "Error budgets" },
+    { "type": "p", "text": "If the target is 99.9% availability over a month, the **error budget** is the 0.1% of time the service may be unavailable, about 43 minutes. While budget remains, the team can ship changes and take risks. When it is spent, work shifts to reliability. This turns an argument about risk into a number both product and engineering can see." }
+  ],
+  "example": [
+    { "type": "p", "text": "**A checkout service** needs 99.95% availability. Its path is: load balancer (99.99%), application servers (two instances, each 99.5%), and a database with a standby (primary 99.9%, automatic failover)." },
+    { "type": "steps", "items": [
+      "App tier in parallel: `1 − 0.005^2 = 99.9975%`.",
+      "Database with failover: assume the pair behaves like roughly 99.99% once failover works.",
+      "Series: `0.9999 × 0.999975 × 0.9999 ≈ 99.98%`, comfortably above the 99.95% target, **on paper**.",
+      "Check the assumptions: are the two app servers in different zones? Do deployments take both down at once? A shared bad release makes the failures dependent, so the parallel formula over-promises.",
+      "Add the dependencies the diagram omits (DNS, payment provider, authentication). Each is another term in the series."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Higher availability target", "gain": "Fewer user-visible outages.", "cost": "Cost and complexity grow quickly. Each nine needs more redundancy and stricter operations." },
+    { "choice": "Redundancy across zones or regions", "gain": "Survives the loss of a data centre.", "cost": "More infrastructure, data replication latency and consistency questions." },
+    { "choice": "Fast failover", "gain": "Lower MTTR.", "cost": "Risk of false failovers and split-brain if detection is too eager." },
+    { "choice": "Strict error budgets", "gain": "Shared, visible rules for risk.", "cost": "Can slow releases when budget is spent." }
+  ],
+  "failures": [
+    { "scenario": "Correlated failures", "impact": "Replicas in the same rack, zone or release fail together, so the parallel formula's promise is not delivered.", "mitigation": "Spread replicas across failure domains and stagger deployments." },
+    { "scenario": "Hidden dependencies", "impact": "A rarely noticed dependency (certificate expiry, DNS, a licence server) becomes a series component and caps availability.", "mitigation": "Map dependencies, give each a budget, and test failure of each." },
+    { "scenario": "Failover that does not work", "impact": "The standby was never tested, so the real recovery time is hours.", "mitigation": "Practise failovers regularly and measure the real MTTR." },
+    { "scenario": "Counting only uptime", "impact": "A service that is 'up' but returning errors or timing out is not available to users.", "mitigation": "Measure availability from the user's side: successful requests within a latency target." }
+  ],
+  "realWorld": [
+    { "tech": "Service level objectives (SLOs)", "usage": "Google's SRE practice defines availability as an SLO with an error budget, and uses both to decide when to freeze releases." },
+    { "tech": "Cloud SLAs", "usage": "Providers publish availability commitments per service and per region layout, such as multi-zone deployments, with credits when they are missed." },
+    { "tech": "Chaos engineering", "usage": "Teams inject failures on purpose (as Netflix popularised) to find hidden dependencies before real incidents do." }
+  ],
+  "interview": {
+    "expect": [
+      "What availability does this system need, and how do you achieve it?",
+      "What is the difference between availability and reliability?",
+      "How do you remove single points of failure?",
+      "What do you do when a dependency has lower availability than your target?"
+    ],
+    "listenFor": [
+      "You ask for the target and connect it to cost.",
+      "You find single points of failure and state which are acceptable.",
+      "You mention recovery time, not only prevention.",
+      "You remember that dependencies multiply."
+    ]
+  },
+  "quiz": [
+    { "q": "About how much downtime a year does 99.99% availability allow?", "choices": ["About 53 minutes", "About 8.8 hours", "About 5 minutes", "About 3.7 days"], "answer": 0, "why": "0.01% of 525,600 minutes is about 52.6 minutes. 8.8 hours is three nines and about 5 minutes is five nines." },
+    { "q": "Three services in series each have 99.9% availability. What is the combined availability?", "choices": ["99.9%", "About 99.7%", "99.99%", "About 97%"], "answer": 1, "why": "In series you multiply: 0.999^3 is about 0.997. A request needs all three, so the total is lower than any single one." },
+    { "q": "Two independent replicas each have 99% availability and either can serve. What is the service availability?", "choices": ["98%", "99%", "99.9%", "99.99%"], "answer": 3, "why": "The service is down only if both are down: 0.01 × 0.01 = 0.0001, so 99.99%. This assumes failures are independent." },
+    { "q": "Which change most improves availability when failures are rare but recovery takes hours?", "choices": ["Buying faster disks", "Automating detection and failover to cut recovery time", "Adding more logging", "Raising the SLA percentage in the contract"], "answer": 1, "why": "Availability is MTBF / (MTBF + MTTR). When MTTR is large, shortening it improves availability at least as much as failing less often." }
+  ],
+  "related": { "concepts": ["availability", "SLO", "error budget"] },
+  "references": [
+    { "title": "Google SRE Book: Embracing risk", "url": "https://sre.google/sre-book/embracing-risk/", "note": "availability targets and error budgets", "checked": "2026-11-29" },
+    { "title": "Google SRE Book: Service level objectives", "url": "https://sre.google/sre-book/service-level-objectives/", "note": "SLIs, SLOs and SLAs", "checked": "2026-11-29" },
+    { "title": "AWS Well-Architected Framework: Reliability pillar", "url": "https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/welcome.html", "note": "designing for availability in practice", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

@@ -1,0 +1,185 @@
+{
+ "note": "The 45 System design practice questions (resource ids are permanent, see roundwise-backend/data/question-ids.tsv). Snapshot taken 2026-11-29 from /api/v1/prep/system-design; used only to check that lesson links point at real questions.",
+ "questions": [
+  {
+   "id": 4032,
+   "title": "Design a Distributed Metrics Logging and Aggregation System"
+  },
+  {
+   "id": 4033,
+   "title": "Design a Distributed Stream Processing System like Kafka"
+  },
+  {
+   "id": 4034,
+   "title": "Design a Key-Value Store"
+  },
+  {
+   "id": 4035,
+   "title": "Identify the K Most Shared Articles in Various Time Windows (24 hours, 1 hour, 5 minutes)"
+  },
+  {
+   "id": 4036,
+   "title": "Design an API Rate Limiter"
+  },
+  {
+   "id": 4037,
+   "title": "System to Collect Performance Metrics from Thousands of Servers"
+  },
+  {
+   "id": 4038,
+   "title": "Design Google Calendar"
+  },
+  {
+   "id": 4039,
+   "title": "Design a Distributed Queue like RabbitMQ"
+  },
+  {
+   "id": 4040,
+   "title": "Design Google Analytics - User Analytics Dashboard and Pipeline"
+  },
+  {
+   "id": 4041,
+   "title": "Design a System for Sorting Large Data Sets"
+  },
+  {
+   "id": 4042,
+   "title": "Top K Elements: App Store Rankings, Amazon Bestsellers, etc."
+  },
+  {
+   "id": 4043,
+   "title": "Design Dropbox or Google Drive"
+  },
+  {
+   "id": 4044,
+   "title": "Design a Job Scheduler"
+  },
+  {
+   "id": 4045,
+   "title": "Design a Notification Service at Scale"
+  },
+  {
+   "id": 4046,
+   "title": "Surge Pricing System: Uber - Stream Processing, etc."
+  },
+  {
+   "id": 4047,
+   "title": "Netflix: Limit the Number of Screens Each User Can Watch"
+  },
+  {
+   "id": 4048,
+   "title": "Design an ETA Service and Location Sharing Between Driver and Rider"
+  },
+  {
+   "id": 4049,
+   "title": "Design a Hotel Booking System: Room Availability, Reservation, Booking"
+  },
+  {
+   "id": 4050,
+   "title": "Design an A/B Testing System (like Optimizely)"
+  },
+  {
+   "id": 4051,
+   "title": "Design a Price Alert System for Amazon (or for Stock prices)"
+  },
+  {
+   "id": 4052,
+   "title": "Design an IoC/Dependency Injection Framework"
+  },
+  {
+   "id": 4053,
+   "title": "Design a Credit Card Processing System"
+  },
+  {
+   "id": 4054,
+   "title": "Count Facebook Likes, Especially for High-Profile Users"
+  },
+  {
+   "id": 4055,
+   "title": "Design a Control Plane for a Distributed Database"
+  },
+  {
+   "id": 4056,
+   "title": "Design a User Login and Authentication System for a Website"
+  },
+  {
+   "id": 4057,
+   "title": "Develop a Weather Application"
+  },
+  {
+   "id": 4058,
+   "title": "Create a Document Management System like Wikipedia, Notion or Google Docs"
+  },
+  {
+   "id": 4059,
+   "title": "Build a Marketplace Feature for Facebook"
+  },
+  {
+   "id": 4060,
+   "title": "Design a System to Monitor the Health of a Cluster"
+  },
+  {
+   "id": 4061,
+   "title": "Find a Rider for Uber or Uber Eats"
+  },
+  {
+   "id": 4062,
+   "title": "Design a Distributed Tracing System"
+  },
+  {
+   "id": 4063,
+   "title": "Design Backend for an App to Distribute 6 Million Free Burgers in One Hour"
+  },
+  {
+   "id": 4064,
+   "title": "Design a File Downloader Library"
+  },
+  {
+   "id": 4065,
+   "title": "Design a System to View Latest Stock Prices Worldwide"
+  },
+  {
+   "id": 4066,
+   "title": "Develop a Photo Sharing Platform like Flickr or Google Photos"
+  },
+  {
+   "id": 4067,
+   "title": "Design an On-Call Escalation System"
+  },
+  {
+   "id": 4068,
+   "title": "Design and Implement a Wire Transfer API"
+  },
+  {
+   "id": 4069,
+   "title": "Design a Live Comments Feature for Facebook"
+  },
+  {
+   "id": 4070,
+   "title": "Design a Feature to Show the Number of Users Viewing a Page"
+  },
+  {
+   "id": 4071,
+   "title": "Design Facebook Likes Feature with Live Updates"
+  },
+  {
+   "id": 4072,
+   "title": "Create a System to Migrate Large Data to Google Cloud"
+  },
+  {
+   "id": 4073,
+   "title": "Design a Distributed Botnet"
+  },
+  {
+   "id": 4074,
+   "title": "Create a Distributed File Transfer System like Bittorrent"
+  },
+  {
+   "id": 4075,
+   "title": "Design a Parts Compatibility Feature for an eCommerce Site"
+  },
+  {
+   "id": 4076,
+   "title": "Develop an Ads Management and Display System for a Social Feed"
+  }
+ ]
+}

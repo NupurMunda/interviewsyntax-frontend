@@ -1,0 +1,99 @@
+{
+  "slug": "backpressure",
+  "title": "Backpressure and load shedding",
+  "module": "messaging",
+  "level": "core",
+  "minutes": 12,
+  "written": "2026-11-29",
+  "summary": "What to do when work arrives faster than it can be processed: slow the sender, buffer within limits, or drop deliberately.",
+  "prerequisites": ["queues-vs-logs", "latency-and-throughput"],
+  "objectives": [
+    "Explain why unbounded buffers hide overload until they fail.",
+    "Describe backpressure mechanisms: bounded queues, pull-based consumption, credits and rate signals.",
+    "Describe load shedding and prioritisation, and how to choose what to drop.",
+    "Apply them to a pipeline so that overload degrades gracefully instead of cascading."
+  ],
+  "problem": [
+    { "type": "p", "text": "Any pipeline has a slowest stage. If producers send faster than that stage can process, work piles up somewhere. An **unbounded queue** feels safe because nothing is rejected, but latency grows without limit, memory fills, and eventually the system crashes with a huge backlog of work that is already too old to matter." },
+    { "type": "p", "text": "The healthy response is to make overload **visible to the sender**, or to **choose** what to drop. Both require limits." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 210, "alt": "A producer sends to a bounded queue in front of a slow consumer. When the queue is full, backpressure signals the producer to slow down, or excess low-priority work is shed.", "caption": "A bounded buffer turns overload into a signal.",
+      "nodes": [
+        { "id": "p", "label": "Producer", "x": 10, "y": 80, "w": 110 },
+        { "id": "q", "label": "Bounded queue", "sub": "limit 1,000", "x": 200, "y": 80, "w": 150, "kind": "accent" },
+        { "id": "c", "label": "Slow consumer", "x": 440, "y": 80, "w": 150 },
+        { "id": "s", "label": "Slow down or drop", "x": 190, "y": 10, "w": 170, "kind": "bad" }
+      ],
+      "edges": [ { "from": "p", "to": "q" }, { "from": "q", "to": "c" }, { "from": "q", "to": "s", "dashed": true, "label": "full" }, { "from": "s", "to": "p", "dashed": true } ] },
+    { "type": "h", "text": "Why queues alone don't solve overload" },
+    { "type": "p", "text": "A queue absorbs a **burst**, which is useful. It cannot absorb **sustained** overload. If arrivals exceed capacity by 10%, the backlog grows forever, and latency for every new item is the entire queue length divided by the service rate. Items that wait 20 minutes may be useless to a user who gave up in 10 seconds, so working through them wastes capacity." },
+    { "type": "h", "text": "Backpressure: slow the source" },
+    { "type": "list", "items": [
+      "**Bounded queues:** when full, `put` blocks, or fails fast. The producer experiences the slowdown directly.",
+      "**Pull-based consumption:** the consumer asks for work when ready, as with Kafka consumers or queue workers, so it can never be flooded.",
+      "**Credits or windows:** the receiver grants the sender permission to send N more items (TCP's window, reactive streams' `request(n)`, HTTP/2 flow control).",
+      "**Explicit signals:** HTTP 429 or 503 with `Retry-After`, so clients back off."
+    ] },
+    { "type": "h", "text": "Load shedding: drop on purpose" },
+    { "type": "p", "text": "When overload cannot be pushed back (public traffic cannot be told to wait), **reject some work early and cheaply**, so the rest succeeds. It is better to serve 80% of requests well than all of them badly and then crash." },
+    { "type": "list", "items": [
+      "**Reject at the edge** before expensive work has started.",
+      "**Prioritise:** keep checkout and login, shed recommendations and analytics.",
+      "**Drop the oldest or newest?** For user-facing requests, old items are probably abandoned, so serve newest first (LIFO) or drop items that exceed a **deadline**.",
+      "**Adaptive limits:** track in-flight requests or queueing delay and shrink the allowed concurrency when latency rises, as TCP congestion control does."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**An image-processing pipeline**: upload service, queue, resizer workers (capacity 100 images a second), storage." },
+    { "type": "steps", "items": [
+      "Normal load is 60 per second. A campaign pushes it to 150. The queue grows by 50 per second. After 10 minutes there are 30,000 images waiting and new ones take 5 minutes.",
+      "Add a bound of 2,000 queued images. When full, the upload API returns `503` with `Retry-After: 30` for new uploads, so clients and apps back off rather than piling up.",
+      "Mark jobs with a deadline of 2 minutes. Workers skip jobs that have already expired, instead of wasting time on them.",
+      "Prioritise: profile photos get a separate high-priority queue, bulk imports a low-priority one that is paused first.",
+      "Autoscaling adds workers within a few minutes. Meanwhile the system stays up, with a visible, bounded degradation."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Bounded queues", "gain": "Bounded latency and memory, and overload becomes visible.", "cost": "Work is rejected or producers are slowed when full." },
+    { "choice": "Unbounded queues", "gain": "Nothing is ever rejected.", "cost": "Unlimited latency, memory exhaustion and stale work." },
+    { "choice": "Dropping by priority", "gain": "Protects the most important traffic.", "cost": "Needs priorities and a clear policy that stakeholders accept." },
+    { "choice": "Blocking producers", "gain": "Natural flow control.", "cost": "Producers may stall, and blocking can propagate upstream." }
+  ],
+  "failures": [
+    { "scenario": "Unbounded backlog", "impact": "Out-of-memory crash, with latency of hours before that.", "mitigation": "Bound queues and set deadlines." },
+    { "scenario": "Retry amplification", "impact": "Rejected clients retry immediately, which increases the overload.", "mitigation": "Retry-After, exponential backoff with jitter and retry budgets." },
+    { "scenario": "Shedding the wrong work", "impact": "Critical requests are dropped along with unimportant ones.", "mitigation": "Classify traffic and shed lowest priority first." },
+    { "scenario": "Backpressure propagating into a deadlock", "impact": "Blocked producers hold resources that consumers need to make progress.", "mitigation": "Avoid circular dependencies and use timeouts." }
+  ],
+  "realWorld": [
+    { "tech": "Reactive Streams and Akka Streams", "usage": "Standard demand-based backpressure between stages." },
+    { "tech": "TCP flow and congestion control", "usage": "Receivers advertise windows and senders slow on loss, the original backpressure system." },
+    { "tech": "Google SRE guidance on overload", "usage": "Recommends load shedding, graceful degradation and per-client quotas." }
+  ],
+  "interview": {
+    "expect": [
+      "What happens when the consumer can't keep up with the producer?",
+      "How would you protect the system during a traffic spike?",
+      "Should the queue be bounded?"
+    ],
+    "listenFor": [
+      "You bound queues and explain why unbounded ones fail.",
+      "You describe both slowing the sender and shedding load.",
+      "You prioritise traffic and avoid retry storms."
+    ]
+  },
+  "quiz": [
+    { "q": "A queue has unlimited size and arrivals exceed capacity by 10%. What happens?", "choices": ["It stabilises","Nothing, queues absorb any load","The backlog and latency grow without limit","The queue shrinks"], "answer": 2, "why": "A queue absorbs bursts, but with sustained overload the backlog only grows." },
+    { "q": "Which is a form of backpressure?", "choices": ["A bounded queue that blocks or rejects producers when full","Adding more logging","Increasing TTL","A bigger database"], "answer": 0, "why": "Making the producer feel the limit makes overload visible and stops the pile-up." },
+    { "q": "Why skip jobs that have passed their deadline?", "choices": ["To save disk","It improves ordering","Deadlines are optional","They are probably no longer useful, and processing them wastes capacity needed by fresh work"], "answer": 3, "why": "The requester has likely given up, so working on stale items delays current ones." },
+    { "q": "What should accompany a 503 response during overload?", "choices": ["Nothing","A Retry-After hint so clients back off","A redirect to the same URL","A larger payload"], "answer": 1, "why": "Telling clients when to retry prevents an immediate wave of retries that would deepen the overload." }
+  ],
+  "related": { "concepts": ["backpressure", "load shedding"] },
+  "references": [
+    { "title": "Google SRE Book: Handling overload", "url": "https://sre.google/sre-book/handling-overload/", "note": "quotas, shedding and graceful degradation", "checked": "2026-11-29" },
+    { "title": "Reactive Streams specification", "url": "https://www.reactive-streams.org/", "note": "demand-based backpressure", "checked": "2026-11-29" },
+    { "title": "Amazon Builders' Library: Using load shedding to avoid overload", "url": "https://aws.amazon.com/builders-library/using-load-shedding-to-avoid-overload/", "note": "practical shedding techniques", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

@@ -1,0 +1,103 @@
+{
+  "slug": "abuse-and-fraud",
+  "title": "Abuse, bots and fraud defence",
+  "module": "security-and-observability",
+  "level": "advanced",
+  "minutes": 15,
+  "written": "2026-11-30",
+  "summary": "Designing for adversaries: DDoS, credential stuffing, scraping and fraud, with layered defences from the edge to the application.",
+  "prerequisites": ["rate-limiting", "authorization"],
+  "objectives": [
+    "Describe common abuse types: DDoS, credential stuffing, scraping, spam and payment fraud.",
+    "Explain layered defence: edge filtering, rate limits, challenges, reputation and risk scoring.",
+    "Combine rules and machine-learned signals, and weigh false positives against false negatives.",
+    "Design feedback loops, review queues and logging so defences can adapt."
+  ],
+  "problem": [
+    { "type": "p", "text": "Anything on the internet attracts abuse. Attackers flood services with traffic, try stolen passwords at scale, scrape content, create fake accounts, send spam and commit payment fraud. They adapt: block one technique and they switch. A single rule never wins, so defence is **layered** and **continuously tuned**, and every layer trades the cost of missing abuse against the cost of blocking real users." },
+    { "type": "p", "text": "This is a different mindset from most of the course: the other lessons assume components fail by accident. Here, someone is **trying** to make the system fail or to profit from it." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 240, "alt": "Traffic passes through layers: edge network filtering, rate limits, bot and challenge checks, authentication risk scoring, and application rules, each removing some abuse.", "caption": "Each layer catches what the previous one cannot, at increasing cost per request.",
+      "nodes": [
+        { "id": "e", "label": "Edge", "sub": "DDoS, IP reputation", "x": 10, "y": 90, "w": 110 },
+        { "id": "r", "label": "Rate limits", "sub": "per IP, per user", "x": 140, "y": 90, "w": 110 },
+        { "id": "b", "label": "Bot checks", "sub": "challenges, signals", "x": 270, "y": 90, "w": 110 },
+        { "id": "s", "label": "Risk scoring", "sub": "login, payment", "x": 400, "y": 90, "w": 110 },
+        { "id": "a", "label": "App rules", "sub": "limits, review", "x": 530, "y": 90, "w": 100 }
+      ],
+      "edges": [ { "from": "e", "to": "r" }, { "from": "r", "to": "b" }, { "from": "b", "to": "s" }, { "from": "s", "to": "a" } ] },
+    { "type": "h", "text": "Common threats" },
+    { "type": "list", "items": [
+      "**DDoS (distributed denial of service):** huge volumes of traffic (volumetric), or many expensive requests (application-layer) from many sources, to exhaust bandwidth or compute.",
+      "**Credential stuffing:** automated login attempts with username and password pairs leaked from other sites. Low and slow, from many IPs, which defeats simple per-IP limits.",
+      "**Scraping:** bulk copying of content or prices.",
+      "**Fake accounts and spam:** mass signups, promotion abuse, fake reviews, messages.",
+      "**Payment and account takeover fraud:** stolen cards, stolen sessions, refund and chargeback abuse."
+    ] },
+    { "type": "h", "text": "Layers of defence" },
+    { "type": "list", "items": [
+      "**Edge and CDN:** absorb volumetric floods with a large anycast network, filter by IP reputation and geography, and apply managed rules (a web application firewall) before traffic reaches you.",
+      "**Rate limiting and quotas:** per IP, per account, per API key and per action, with tighter limits on sensitive endpoints such as login and password reset. Count failures as well as requests.",
+      "**Bot detection and challenges:** device and browser signals, behavioural analysis, proof-of-work or CAPTCHA presented only when risk is elevated, to keep friction low for normal users.",
+      "**Risk scoring:** at login or payment, combine signals (new device, impossible travel, velocity, IP reputation, history, amount) into a score. Low risk passes, medium triggers step-up (MFA, email confirmation), and high is blocked or sent for review.",
+      "**Application design:** make abuse expensive or pointless: limit free-tier actions, require verification, add delays, use idempotent limits on rewards and promotions."
+    ] },
+    { "type": "h", "text": "Rules and machine learning" },
+    { "type": "p", "text": "**Rules** are fast to write, explainable and deployable instantly against a new attack, but attackers learn them. **Models** generalise to patterns, using many weak signals, but need labelled data and are harder to explain. Practical systems use both, with rules as guardrails and quick responses and models for the long tail." },
+    { "type": "h", "text": "Errors and feedback" },
+    { "type": "p", "text": "Every decision can be wrong. A **false positive** blocks a real customer. A **false negative** lets abuse through. Their relative cost depends on the action: blocking a payment is costly, throttling a scraper is cheap. Measure both, give users a way to **appeal**, send uncertain cases to a **human review queue**, and feed outcomes (chargebacks, confirmed fraud, reported spam) back as labels. Log decisions with the signals used, so changes can be tested and incidents investigated." }
+  ],
+  "example": [
+    { "type": "p", "text": "**A login endpoint under a credential-stuffing attack**: 2 million attempts over an hour from 200,000 different IP addresses, 1% success." },
+    { "type": "steps", "items": [
+      "Per-IP rate limits barely help: each address makes about 10 attempts. A **global** rate of failed logins per account and per password-hash prefix, and a sudden jump in overall failure rate, reveal the attack.",
+      "The edge starts challenging logins from IPs with bad reputation or datacentre ranges, and requires proof-of-work at elevated risk.",
+      "Risk scoring flags successful logins from new devices and unusual locations. Those require a one-time code by email or app, which stops takeover even when the password was right.",
+      "Passwords are also checked against a breached-password list at login and sign-up, forcing resets for exposed accounts.",
+      "After the event, the team reviews false positives (a company office behind one NAT address was blocked), and adds an allow-list and a more granular limit."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Strict blocking", "gain": "Fewer abusers get through.", "cost": "More real users blocked and more support load." },
+    { "choice": "Challenges (CAPTCHA, MFA)", "gain": "Stops automation while allowing humans.", "cost": "Friction and accessibility concerns." },
+    { "choice": "Rules", "gain": "Fast, explainable and immediate.", "cost": "Attackers adapt, and rule sets grow brittle." },
+    { "choice": "Machine learning", "gain": "Finds subtle patterns and adapts.", "cost": "Needs labelled data, monitoring and explanation." }
+  ],
+  "failures": [
+    { "scenario": "Blocking by IP alone", "impact": "Shared addresses (offices, mobile carriers) cause false positives, and attackers rotate IPs.", "mitigation": "Combine IP with account, device and behavioural signals." },
+    { "scenario": "Defences leak information", "impact": "Different error messages reveal which usernames exist, or exactly which rule fired.", "mitigation": "Use uniform responses and avoid explaining detection logic." },
+    { "scenario": "Layer outage or misconfiguration", "impact": "A bad rule blocks all traffic, or a down risk service blocks every login.", "mitigation": "Staged rollout, shadow mode before enforcing and a defined fail-open or fail-closed policy per action." },
+    { "scenario": "Model drift", "impact": "Attackers change behaviour and detection quietly decays.", "mitigation": "Monitor precision and recall, retrain with fresh labels and keep rules as a safety net." }
+  ],
+  "realWorld": [
+    { "tech": "Cloudflare, Akamai and AWS Shield and WAF", "usage": "Edge DDoS protection and managed firewall rules." },
+    { "tech": "reCAPTCHA, Turnstile and hCaptcha", "usage": "Challenge and bot-scoring services." },
+    { "tech": "Stripe Radar and similar fraud systems", "usage": "Machine-learned risk scores for payments with rules and review tools." }
+  ],
+  "interview": {
+    "expect": [
+      "How would you protect the login endpoint from credential stuffing?",
+      "How would you detect and reduce fake accounts or fraud?",
+      "How do you balance blocking abusers against annoying real users?"
+    ],
+    "listenFor": [
+      "You propose layered defences, not a single mechanism.",
+      "You discuss false positives and step-up friction.",
+      "You include feedback loops and review."
+    ]
+  },
+  "quiz": [
+    { "q": "Why does a per-IP rate limit often fail against credential stuffing?", "choices": ["IPs are unlimited","Attackers spread attempts over very many addresses, so each makes few requests","Limits are illegal","Passwords are too long"], "answer": 1, "why": "Distributed, low-and-slow attacks stay under per-address limits, so you need account-level and global signals too." },
+    { "q": "What is step-up authentication?", "choices": ["Blocking the user","Lowering limits","Requiring extra proof, such as a one-time code, when risk is elevated","Changing the password"], "answer": 2, "why": "Medium-risk actions get extra verification, which stops attackers while keeping friction low for normal use." },
+    { "q": "A false positive in fraud detection means what?", "choices": ["A legitimate user or transaction was blocked","Fraud was missed","The model is accurate","A rule was not run"], "answer": 0, "why": "A false positive wrongly flags good activity, with a cost to real customers." },
+    { "q": "Why log the signals behind each automated decision?", "choices": ["For storage cost","It is not useful","To slow requests","To investigate incidents, test rule changes and handle appeals"], "answer": 3, "why": "Without the inputs and outcome, you cannot explain, tune or audit the defence." }
+  ],
+  "related": { "concepts": ["DDoS", "credential stuffing", "fraud detection", "bot detection"] },
+  "references": [
+    { "title": "OWASP Automated Threats to Web Applications", "url": "https://owasp.org/www-project-automated-threats-to-web-applications/", "note": "a catalogue of automated abuse", "checked": "2026-11-30" },
+    { "title": "OWASP Credential Stuffing Prevention Cheat Sheet", "url": "https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html", "note": "practical defences", "checked": "2026-11-30" },
+    { "title": "Cloudflare Learning Center: What is a DDoS attack?", "url": "https://www.cloudflare.com/learning/ddos/what-is-a-ddos-attack/", "note": "attack types and mitigation", "checked": "2026-11-30" }
+  ],
+  "video": null
+}

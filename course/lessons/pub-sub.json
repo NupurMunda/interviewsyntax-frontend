@@ -1,0 +1,105 @@
+{
+  "slug": "pub-sub",
+  "title": "Publish and subscribe",
+  "module": "messaging",
+  "level": "core",
+  "minutes": 12,
+  "written": "2026-11-29",
+  "summary": "One event, many interested parties: topics, subscriptions, fan-out and how to keep publishers ignorant of their consumers.",
+  "prerequisites": ["queues-vs-logs"],
+  "objectives": [
+    "Explain publish-subscribe and how it differs from point-to-point queues.",
+    "Describe topics, subscriptions, filters and fan-out.",
+    "Compare pushing to subscribers with pulling, and ephemeral with durable subscriptions.",
+    "Design event contracts and handle slow or failing subscribers."
+  ],
+  "problem": [
+    { "type": "p", "text": "When an order is placed, many things should happen: charge the card, reserve stock, email the customer, update analytics, notify the warehouse. If the order service calls each directly, it must know about all of them, wait for all of them, and change every time a new reaction is added." },
+    { "type": "p", "text": "With **publish-subscribe**, the order service publishes one event, `OrderPlaced`, and does not care who listens. Each interested service subscribes independently. New reactions are added without touching the publisher." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 250, "alt": "An order service publishes an OrderPlaced event to a topic. Email, inventory, analytics and warehouse services each have their own subscription and receive a copy.", "caption": "One publish, one copy per subscription.",
+      "nodes": [
+        { "id": "p", "label": "Order service", "sub": "publishes", "x": 10, "y": 85, "w": 130 },
+        { "id": "t", "label": "Topic", "sub": "OrderPlaced", "x": 200, "y": 85, "w": 120, "kind": "accent" },
+        { "id": "s1", "label": "Email", "x": 450, "y": 10, "w": 120 },
+        { "id": "s2", "label": "Inventory", "x": 450, "y": 70, "w": 120 },
+        { "id": "s3", "label": "Analytics", "x": 450, "y": 130, "w": 120 },
+        { "id": "s4", "label": "Warehouse", "x": 450, "y": 190, "w": 120 }
+      ],
+      "edges": [ { "from": "p", "to": "t" }, { "from": "t", "to": "s1" }, { "from": "t", "to": "s2" }, { "from": "t", "to": "s3" }, { "from": "t", "to": "s4" } ] },
+    { "type": "h", "text": "Concepts" },
+    { "type": "list", "items": [
+      "**Topic:** a named channel of related events.",
+      "**Subscription:** a consumer's registration. Each subscription gets its **own copy** of every message, and within a subscription multiple workers can share the load (a queue per subscription).",
+      "**Filtering:** subscribers can receive only messages matching an attribute (`region = EU`), saving work.",
+      "**Fan-out:** one publish produces N deliveries. Fan-out can also mean one write creating many downstream writes, such as pushing a post into each follower's feed."
+    ] },
+    { "type": "h", "text": "Durable or ephemeral" },
+    { "type": "p", "text": "An **ephemeral** subscriber receives only messages published while it is connected, as in a chat room or Redis pub/sub. A **durable** subscription stores messages while the subscriber is offline and delivers when it returns. In a log system (Kafka), subscribers are consumer groups with offsets, so durability comes naturally." },
+    { "type": "h", "text": "Push and pull" },
+    { "type": "list", "items": [
+      "**Push:** the broker calls the subscriber (a webhook). Low latency, but a slow subscriber must be protected with retries and rate control.",
+      "**Pull:** the subscriber fetches at its own pace. Natural backpressure, and simpler flow control."
+    ] },
+    { "type": "h", "text": "Designing events" },
+    { "type": "list", "items": [
+      "Events state **facts that happened** (`OrderPlaced`), in the past tense, rather than commands that tell someone what to do.",
+      "Include an **id, timestamp and version**, so consumers can deduplicate and handle schema changes.",
+      "Carry enough data for consumers to act, or a reference they can fetch. Large payloads belong in storage, with a link in the event.",
+      "Evolve schemas compatibly (add optional fields) and consider a **schema registry**."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**Adding a fraud check** to an existing checkout." },
+    { "type": "steps", "items": [
+      "Before: the order service calls email, inventory and analytics directly. Adding fraud means changing and redeploying the order service.",
+      "After: the order service publishes `OrderPlaced` to a topic. Email, inventory and analytics already have subscriptions.",
+      "The fraud team creates a new subscription and starts consuming, with no change to the order service. If the fraud service is down for an hour, its subscription accumulates events and it catches up afterwards.",
+      "A slow analytics consumer does not slow checkout, since it reads at its own pace from its own backlog.",
+      "The cost: the order flow is no longer visible in one place, so teams need good event documentation and tracing to follow it."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Pub/sub decoupling", "gain": "Add consumers without changing publishers, and isolate failures.", "cost": "Flow is implicit, harder to trace and test." },
+    { "choice": "Push delivery", "gain": "Low latency.", "cost": "Needs retries and protection against slow subscribers." },
+    { "choice": "Pull delivery", "gain": "Subscribers control the pace.", "cost": "Polling overhead and slightly higher latency." },
+    { "choice": "Rich event payloads", "gain": "Consumers need no callback.", "cost": "Larger messages and tighter coupling to the schema." }
+  ],
+  "failures": [
+    { "scenario": "Slow subscriber", "impact": "Its backlog grows, and with push it may time out and get overwhelmed with retries.", "mitigation": "Per-subscription queues, backpressure, and dead-letter queues." },
+    { "scenario": "Event schema breaks consumers", "impact": "A renamed field crashes subscribers you did not know existed.", "mitigation": "Compatible evolution, schema registry and consumer-driven contract tests." },
+    { "scenario": "Duplicate or out-of-order events", "impact": "Subscribers apply an update twice or an older update after a newer one.", "mitigation": "Event ids, versions and idempotent handlers." },
+    { "scenario": "Event storms", "impact": "A cascade of events triggering more events loops or overloads.", "mitigation": "Avoid cycles, rate limit, and trace correlation ids." }
+  ],
+  "realWorld": [
+    { "tech": "Google Cloud Pub/Sub, AWS SNS with SQS", "usage": "Managed topics with per-subscriber queues, filtering and fan-out." },
+    { "tech": "Kafka topics with consumer groups", "usage": "Several independent groups reading the same stream." },
+    { "tech": "Redis Pub/Sub and NATS", "usage": "Lightweight, low-latency messaging, ephemeral by default." }
+  ],
+  "interview": {
+    "expect": [
+      "How would you notify several services when an order is placed?",
+      "What if one subscriber is slow or down?",
+      "How do you change an event's format safely?"
+    ],
+    "listenFor": [
+      "You separate publisher from subscribers, with a per-subscriber buffer.",
+      "You raise schema evolution and idempotent handling.",
+      "You mention the observability cost of an implicit flow."
+    ]
+  },
+  "quiz": [
+    { "q": "What does each subscription receive?", "choices": ["A share of the messages","Only the newest message","Its own copy of every message on the topic (subject to filters)","Nothing until pulled by the publisher"], "answer": 2, "why": "Pub/sub fans out: every subscription gets every message, unlike a queue where consumers split the messages." },
+    { "q": "Why name events in the past tense, like OrderPlaced?", "choices": ["They describe facts that happened, not commands telling a service what to do","Style only","To save bytes","To avoid topics"], "answer": 0, "why": "Facts leave consumers free to react as they choose and keep the publisher unaware of them." },
+    { "q": "A subscriber is down for an hour. With a durable subscription, what happens?", "choices": ["Messages are lost","The topic is deleted","The publisher blocks","Messages accumulate and are delivered when it returns"], "answer": 3, "why": "Durable subscriptions store messages for the offline subscriber." },
+    { "q": "Which is a main cost of pub/sub?", "choices": ["Publishers must know all consumers","The overall flow becomes implicit and harder to trace","No scalability","Messages cannot be duplicated"], "answer": 1, "why": "Loose coupling hides who reacts to what, so tracing and documentation matter more." }
+  ],
+  "related": { "concepts": ["pub/sub", "fan-out", "event-driven"] },
+  "references": [
+    { "title": "Google Cloud Pub/Sub: Overview", "url": "https://cloud.google.com/pubsub/docs/overview", "note": "topics, subscriptions, push and pull", "checked": "2026-11-29" },
+    { "title": "Fowler: What do you mean by event-driven?", "url": "https://martinfowler.com/articles/201701-event-driven.html", "note": "event notification, event-carried state and more", "checked": "2026-11-29" },
+    { "title": "Eugster et al., The many faces of publish/subscribe", "url": "https://dl.acm.org/doi/10.1145/857076.857078", "note": "a survey of the model", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

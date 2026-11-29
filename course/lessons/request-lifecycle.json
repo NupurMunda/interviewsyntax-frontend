@@ -1,0 +1,98 @@
+{
+  "slug": "request-lifecycle",
+  "title": "The life of a request",
+  "module": "networking",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-29",
+  "summary": "Follow one web request from the browser to the database and back, and see where the time goes.",
+  "prerequisites": ["latency-and-throughput"],
+  "objectives": [
+    "List the steps between typing a URL and seeing a page: DNS, connection, TLS, HTTP, load balancer, application, data, response.",
+    "Say which steps cost a network round trip and which can be skipped by reuse or caching.",
+    "Name the layers where a request can be cached, routed, limited or fail.",
+    "Estimate the time to first byte for a cold and a warm request."
+  ],
+  "problem": [
+    { "type": "p", "text": "Almost every design question starts with a client and a server, and then asks how to make it faster, bigger or more reliable. To improve a request you must know what it does. Each step is a place where time can be saved, work can be spread out, or a failure can occur." },
+    { "type": "callout", "text": "The first request to a site pays for many round trips. The tenth request, on a warm connection with cached DNS, pays for one." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 250, "alt": "A request flows from the browser through DNS, a CDN or load balancer, an application server, then a cache and a database, and the response returns the same way.", "caption": "The path of one request. Each arrow is a network hop; each box can cache, route, limit or fail.",
+      "nodes": [
+        { "id": "b", "label": "Browser", "x": 10, "y": 100, "w": 100 },
+        { "id": "dns", "label": "DNS", "x": 140, "y": 10, "w": 90 },
+        { "id": "lb", "label": "CDN or", "sub": "load balancer", "x": 150, "y": 100, "w": 120 },
+        { "id": "app", "label": "App server", "x": 310, "y": 100, "w": 110 },
+        { "id": "c", "label": "Cache", "x": 480, "y": 30, "w": 100 },
+        { "id": "db", "label": "Database", "x": 480, "y": 170, "w": 110 }
+      ],
+      "edges": [ { "from": "b", "to": "dns", "label": "1" }, { "from": "b", "to": "lb", "label": "2" }, { "from": "lb", "to": "app", "label": "3" }, { "from": "app", "to": "c", "label": "4" }, { "from": "app", "to": "db", "label": "5" } ] },
+    { "type": "steps", "items": [
+      "**DNS lookup.** The browser turns the name into an IP address. It is usually answered from a cache, otherwise it costs one or more round trips.",
+      "**Connection.** TCP needs one round trip to open. If the page is HTTPS, TLS adds another (one with TLS 1.3).",
+      "**Request.** The browser sends the HTTP request. A CDN may answer from its cache. Otherwise a load balancer picks an application server.",
+      "**Application.** The server authenticates, checks limits, and runs the logic. It asks a cache first, then the database.",
+      "**Response.** The result travels back. The browser may need more requests for scripts, images and API calls, and then renders."
+    ] },
+    { "type": "h", "text": "Where time goes" },
+    { "type": "p", "text": "With a 50 ms round trip, a **cold** request pays about 50 ms for TCP, 50 ms for TLS 1.3 and 50 ms for the HTTP request and first byte, so around 150 ms plus DNS and server time. A **warm** one reuses the connection and pays about 50 ms. That is why keeping connections open, using HTTP/2 or HTTP/3, and putting servers near users all matter." },
+    { "type": "h", "text": "Where each concern lives" },
+    { "type": "list", "items": [
+      "**Caching:** browser, CDN, reverse proxy, application cache, database buffer pool.",
+      "**Routing and balancing:** DNS, CDN, load balancer, service mesh.",
+      "**Protection:** firewalls, rate limiting at the gateway, authentication in the application.",
+      "**Failure:** any hop can time out, so every hop needs a timeout and a plan."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**Loading a product page for the first time** from a user 80 ms away from your data centre." },
+    { "type": "steps", "items": [
+      "DNS (not cached): about 40 ms to a nearby resolver that already has the answer.",
+      "TCP handshake: 80 ms. TLS 1.3 handshake: 80 ms. Request and first byte: 80 ms plus 30 ms of server work. Time to first byte is about **310 ms**.",
+      "The page then requests an API and 20 images. With HTTP/2 these share the connection and cost roughly one more round trip plus transfer time.",
+      "Put a CDN 15 ms away: connections now cost 15 ms each, images are cached there, and the first byte arrives in about 100 ms. The same code, a very different experience."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Reusing connections (keep-alive)", "gain": "Skips the TCP and TLS round trips on later requests.", "cost": "Servers hold idle connections, which uses memory and needs limits." },
+    { "choice": "A CDN in front", "gain": "Short round trips and cached static content.", "cost": "Another layer to configure and to invalidate." },
+    { "choice": "More hops (proxies, gateways, meshes)", "gain": "Central place for routing, security and observability.", "cost": "Each hop adds latency and a failure point." },
+    { "choice": "Doing work on the request path", "gain": "Simple: the user sees the result immediately.", "cost": "Slow work blocks the user. Move it to a queue where the answer can wait." }
+  ],
+  "failures": [
+    { "scenario": "DNS failure or slow DNS", "impact": "The site is unreachable even though servers are healthy, or every first request is slow.", "mitigation": "Use reliable providers, sensible TTLs and multiple name servers." },
+    { "scenario": "Missing timeouts", "impact": "One slow dependency holds threads and connections, and the failure spreads upstream.", "mitigation": "Set a timeout on every hop, shorter than the caller's own deadline." },
+    { "scenario": "Certificate expiry", "impact": "Clients refuse to connect, a complete outage with nothing wrong in the servers.", "mitigation": "Automate renewal and alert well before expiry." },
+    { "scenario": "A hop that drops or delays packets", "impact": "Intermittent timeouts that look like application bugs.", "mitigation": "Measure each hop separately with tracing so you can find the slow one." }
+  ],
+  "realWorld": [
+    { "tech": "Browser developer tools (Network tab)", "usage": "Show the time spent in DNS, connecting, TLS, waiting and downloading for each request. The easiest way to see this lesson in action." },
+    { "tech": "CDNs and edge networks", "usage": "Terminate connections close to the user and cache content, as done by Cloudflare, Fastly and CloudFront." },
+    { "tech": "Distributed tracing (OpenTelemetry)", "usage": "Records the time of each step across services, so one slow hop stands out." }
+  ],
+  "interview": {
+    "expect": [
+      "What happens when you type a URL into a browser?",
+      "Where would you add caching in this request path?",
+      "What could go wrong at each step?"
+    ],
+    "listenFor": [
+      "You cover DNS, connection setup, TLS, load balancing, application and data layers in order.",
+      "You say which steps cost round trips and how to avoid them.",
+      "You mention failure and timeouts at each hop, not just the happy path."
+    ]
+  },
+  "quiz": [
+    { "q": "With a 50 ms round trip, roughly how long until the first byte on a cold HTTPS connection using TLS 1.3, ignoring DNS and server time?", "choices": ["50 ms", "100 ms", "150 ms", "500 ms"], "answer": 2, "why": "TCP costs one round trip, TLS 1.3 one more, and the request itself one more: three round trips, about 150 ms." },
+    { "q": "Which technique most reduces the cost of connection setup for repeated requests?", "choices": ["Larger images", "Reusing the connection (keep-alive, HTTP/2)", "Using more DNS servers", "Disabling TLS"], "answer": 1, "why": "A reused connection skips the TCP and TLS handshakes, so later requests pay roughly one round trip." },
+    { "q": "A site is down but all servers are healthy and reachable by IP address. Which layer is the most likely cause?", "choices": ["The database", "DNS", "The cache eviction policy", "Disk space"], "answer": 1, "why": "If addresses work but the name does not, name resolution is failing. This is why DNS is a classic hidden single point of failure." }
+  ],
+  "related": { "concepts": ["request path", "round trip"] },
+  "references": [
+    { "title": "MDN: How the web works", "url": "https://developer.mozilla.org/en-US/docs/Learn_web_development/Getting_started/Web_standards/How_the_Web_works", "note": "an overview for beginners", "checked": "2026-11-29" },
+    { "title": "Cloudflare Learning Center: What happens in a TLS handshake", "url": "https://www.cloudflare.com/learning/ssl/what-happens-in-a-tls-handshake/", "note": "the cost of secure connections", "checked": "2026-11-29" },
+    { "title": "OpenTelemetry: Traces", "url": "https://opentelemetry.io/docs/concepts/signals/traces/", "note": "following a request across services", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

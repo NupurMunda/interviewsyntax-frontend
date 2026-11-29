@@ -1,0 +1,106 @@
+{
+  "slug": "sharding-and-partitioning",
+  "title": "Sharding and partitioning",
+  "module": "databases",
+  "level": "core",
+  "minutes": 20,
+  "written": "2026-11-29",
+  "summary": "Splitting data across machines when one cannot hold it or serve it: choosing a key, range versus hash, and the costs of resharding.",
+  "prerequisites": ["replication", "indexing"],
+  "objectives": [
+    "Explain why replication does not solve write or storage limits, and sharding does.",
+    "Compare range, hash and directory-based partitioning.",
+    "Choose a shard key and recognise a hot shard.",
+    "Describe the costs: cross-shard queries and transactions, and resharding."
+  ],
+  "problem": [
+    { "type": "p", "text": "Replication copies **all** the data to every replica, so it adds read capacity and availability, but not storage or write capacity: each replica still holds everything and the leader still takes every write. When the data or the write rate outgrows one machine, you must **split** the data, so each machine holds and serves only a part." },
+    { "type": "p", "text": "A **partition** is one slice of the data. **Sharding** usually means partitioning across separate machines. Each shard is typically replicated too, for availability." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 220, "alt": "A router uses a shard key to send each request to one of three shards, each of which has its own replica.", "caption": "A shard key decides which shard owns a record. Each shard has replicas of its own.",
+      "nodes": [
+        { "id": "r", "label": "Router", "sub": "key to shard", "x": 10, "y": 85, "w": 110, "kind": "accent" },
+        { "id": "s1", "label": "Shard 1", "sub": "A to H", "x": 250, "y": 10, "w": 130 },
+        { "id": "s2", "label": "Shard 2", "sub": "I to Q", "x": 250, "y": 80, "w": 130 },
+        { "id": "s3", "label": "Shard 3", "sub": "R to Z", "x": 250, "y": 150, "w": 130 },
+        { "id": "rep", "label": "Replicas", "sub": "per shard", "x": 470, "y": 80, "w": 130 }
+      ],
+      "edges": [ { "from": "r", "to": "s1" }, { "from": "r", "to": "s2" }, { "from": "r", "to": "s3" }, { "from": "s2", "to": "rep", "dashed": true } ] },
+    { "type": "h", "text": "Ways to partition" },
+    { "type": "list", "items": [
+      "**Range:** each shard owns a contiguous range of the key (A to H, I to Q...). Range queries and ordered scans are efficient. But sequential keys (timestamps, auto-increment ids) send all new writes to the last shard, a hot spot.",
+      "**Hash:** hash the key and map the hash to a shard. Load is spread evenly, even for sequential keys. But neighbouring keys are scattered, so range queries must ask every shard.",
+      "**Directory (lookup table):** a service records which shard owns which key. Flexible: you can move individual tenants, but the directory is another component that must be fast and available."
+    ] },
+    { "type": "p", "text": "Mapping with `hash(key) mod N` is easy but changes the home of almost every key when N changes. **Consistent hashing** (a later lesson) or a fixed, larger number of **virtual partitions** that are assigned to machines solves this, because adding a machine moves only some partitions." },
+    { "type": "scene", "ref": "sharding" },
+    { "type": "h", "text": "Choosing a shard key" },
+    { "type": "list", "items": [
+      "**High cardinality and even spread:** many distinct values, with no value dominating.",
+      "**Matches the main access pattern:** queries that include the shard key go to one shard. Those that do not must scatter to all shards and gather results, which is slow and fragile.",
+      "**Keeps related data together:** put things that are read or updated together on one shard (all of a tenant's data, or all of a user's orders), so most transactions stay on one shard.",
+      "**Stable:** changing a record's shard key means moving the record."
+    ] },
+    { "type": "h", "text": "The costs" },
+    { "type": "list", "items": [
+      "**Cross-shard queries:** joins and aggregates across shards need scatter-gather, with latency set by the slowest shard.",
+      "**Cross-shard transactions:** need two-phase commit or sagas, which are slower and more complex. Design to avoid them.",
+      "**Global secondary indexes:** a lookup by a non-key column either asks all shards, or needs a separate index that is itself partitioned and kept in sync.",
+      "**Resharding:** moving data between shards while serving traffic is one of the most delicate operations. Plan the number of partitions generously from the start.",
+      "**Operations:** many more machines to back up, upgrade and monitor."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**A messaging app** storing billions of messages, queried mostly as 'the latest messages in conversation X'." },
+    { "type": "steps", "items": [
+      "Shard key candidates: `user_id` (a user's messages in one place, but a conversation spans two users), `message_id` or timestamp (hot last shard), or `conversation_id`.",
+      "Choose `conversation_id` hashed into, say, 1,024 virtual partitions spread over 16 machines. The main query touches one partition. Within a partition, messages are sorted by time, so 'latest 50' is one range read.",
+      "A group chat with 100,000 members is a hot partition. Mitigation: split very large conversations across sub-partitions by time bucket, or give them dedicated capacity.",
+      "Growth: when 16 machines fill up, add machines and move whole virtual partitions to them in the background. Only the partitions that move are affected.",
+      "A 'search all my messages' feature spans conversations, so it is served by a separate search index, not by scatter-gather over the message shards."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Range partitioning", "gain": "Efficient range scans and ordered reads.", "cost": "Hot spots with sequential keys." },
+    { "choice": "Hash partitioning", "gain": "Even load.", "cost": "Range queries must contact every shard." },
+    { "choice": "More, smaller partitions", "gain": "Easy rebalancing and finer load spreading.", "cost": "More metadata and per-partition overhead." },
+    { "choice": "Sharding at all", "gain": "Capacity for data and writes beyond one machine.", "cost": "Complexity in queries, transactions and operations, so delay it until needed." }
+  ],
+  "failures": [
+    { "scenario": "Hot shard", "impact": "One shard receives most of the traffic and saturates while the others idle.", "mitigation": "Choose a well-spread key, split hot keys, and rebalance." },
+    { "scenario": "Scatter-gather latency", "impact": "A query that must ask every shard is as slow as the slowest, and fails if any shard fails.", "mitigation": "Align the shard key with queries, and keep separate indexes for other access paths." },
+    { "scenario": "Resharding under load", "impact": "Moving data causes extra load, inconsistent reads, or downtime if done carelessly.", "mitigation": "Use many virtual partitions, move them gradually, and dual-write or redirect with verification." },
+    { "scenario": "A poorly chosen key", "impact": "The shard key cannot be changed cheaply, so a mistake is costly for years.", "mitigation": "Model the access patterns and skew before choosing, and test with realistic data." }
+  ],
+  "realWorld": [
+    { "tech": "Vitess (YouTube) and Citus", "usage": "Sharding layers on top of MySQL and PostgreSQL." },
+    { "tech": "MongoDB sharded clusters and Cassandra", "usage": "Built-in partitioning by range or hash of a chosen key." },
+    { "tech": "Google Spanner and CockroachDB", "usage": "Automatically split and move ranges between nodes, with distributed transactions." }
+  ],
+  "interview": {
+    "expect": [
+      "When would you shard, and how would you choose the shard key?",
+      "How do you handle a query that needs data from several shards?",
+      "How would you add capacity without downtime?"
+    ],
+    "listenFor": [
+      "You justify sharding with numbers, and first mention simpler options such as caching and replicas.",
+      "You discuss skew and hot partitions.",
+      "You plan for resharding, for example with virtual partitions."
+    ]
+  },
+  "quiz": [
+    { "q": "What does replication NOT increase?", "choices": ["Read capacity", "Availability", "Write capacity and total storage", "Durability"], "answer": 2, "why": "Every replica holds all the data and the leader takes all writes, so only partitioning spreads storage and write load." },
+    { "q": "Which key is most likely to create a hot shard under range partitioning?", "choices": ["A random UUID", "An increasing timestamp", "A hash of the id", "A user id with many users"], "answer": 1, "why": "With range partitioning, increasing keys send every new write to the last range." },
+    { "q": "What is a drawback of hash partitioning?", "choices": ["Uneven load", "Range queries must ask every shard", "No scaling", "Keys cannot be found"], "answer": 1, "why": "Hashing scatters neighbouring keys, so ordered scans need scatter-gather." },
+    { "q": "Why use many virtual partitions instead of one partition per machine?", "choices": ["To use more disks", "So adding machines only requires moving some whole partitions", "To avoid replication", "To make keys shorter"], "answer": 1, "why": "With many fixed partitions, rebalancing means reassigning partitions, not rehashing every key." }
+  ],
+  "related": { "concepts": ["sharding", "partitioning", "shard key"] },
+  "references": [
+    { "title": "MongoDB: Sharding", "url": "https://www.mongodb.com/docs/manual/sharding/", "note": "ranged and hashed shard keys", "checked": "2026-11-29" },
+    { "title": "Vitess documentation: Sharding", "url": "https://vitess.io/docs/overview/", "note": "sharding MySQL at scale", "checked": "2026-11-29" },
+    { "title": "Corbett et al., Spanner: Google's globally distributed database", "url": "https://research.google/pubs/spanner-googles-globally-distributed-database/", "note": "automatic range splitting and distributed transactions", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

@@ -1,0 +1,94 @@
+{
+  "slug": "stream-processing",
+  "title": "Stream processing and windows",
+  "module": "messaging",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-29",
+  "summary": "Computing continuously over unbounded event streams: windows, event time versus processing time, state and late data.",
+  "prerequisites": ["queues-vs-logs", "delivery-semantics", "time-and-clocks"],
+  "objectives": [
+    "Contrast batch and stream processing, and name when each fits.",
+    "Define tumbling, sliding and session windows.",
+    "Explain event time, processing time, watermarks and late events.",
+    "Describe stateful processing, checkpoints and how failures are recovered."
+  ],
+  "problem": [
+    { "type": "p", "text": "Some questions are asked of data that never stops arriving: clicks per minute, fraud signals as payments occur, the 5-minute moving average of a sensor. Waiting for a nightly batch is too late, and the data never 'finishes' so there is no final file to process." },
+    { "type": "p", "text": "**Stream processing** runs computations continuously over events as they arrive, keeping results up to date within seconds. The difficulty is that an infinite stream has no end to wait for, and events arrive out of order and late." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 200, "alt": "A stream of events flows from a log into a stream processor, which keeps state, groups events into windows and emits results to a database or dashboard, with checkpoints saved for recovery.", "caption": "Events in, windowed state in the middle, results out, with checkpoints for recovery.",
+      "nodes": [
+        { "id": "l", "label": "Log", "sub": "events", "x": 10, "y": 70, "w": 100 },
+        { "id": "p", "label": "Stream processor", "sub": "windows and state", "x": 190, "y": 60, "w": 190, "h": 64, "kind": "accent" },
+        { "id": "o", "label": "Results", "sub": "DB, dashboard, alerts", "x": 470, "y": 70, "w": 160 },
+        { "id": "c", "label": "Checkpoints", "x": 230, "y": 150, "w": 110 }
+      ],
+      "edges": [ { "from": "l", "to": "p" }, { "from": "p", "to": "o" }, { "from": "p", "to": "c", "dashed": true } ] },
+    { "type": "h", "text": "Batch and stream" },
+    { "type": "p", "text": "**Batch** processes a bounded dataset at intervals: simple, efficient and good for large historical computations, with results delayed by the interval. **Stream** processes events individually or in small windows, with low latency, but must manage state and time. Many systems use both: streaming for fresh approximate results, batch for exact reprocessing, or a single streaming engine used for both." },
+    { "type": "h", "text": "Windows" },
+    { "type": "list", "items": [
+      "**Tumbling:** fixed, non-overlapping intervals (every 5 minutes). Each event is in exactly one.",
+      "**Sliding (hopping):** overlapping intervals (the last 10 minutes, updated every minute). An event belongs to several.",
+      "**Session:** groups events by activity, closing after a gap of inactivity (a user's visit ends after 30 idle minutes). Sizes vary."
+    ] },
+    { "type": "h", "text": "Event time and late data" },
+    { "type": "p", "text": "**Event time** is when something happened, as stamped at the source. **Processing time** is when the system sees it. They differ, sometimes by a lot (a phone offline for an hour). Windows by processing time are simple but wrong for out-of-order data. Windows by **event time** are correct, but the processor must decide when a window is complete. A **watermark** is the system's estimate that 'no more events older than T will arrive'. When the watermark passes the end of a window, the window fires. **Late** events arriving after that can be dropped, sent to a side output, or trigger an updated result within an **allowed lateness**." },
+    { "type": "h", "text": "State and recovery" },
+    { "type": "p", "text": "Counting, joining and windowing need **state** (running counts, buffered events). Processors keep it locally, partitioned by key, and periodically take **checkpoints** (snapshots of state plus input offsets) to durable storage. After a failure, the job restores the last checkpoint and replays input from the saved offsets, so that results are as if there had been no failure (exactly-once state updates). Writes to external systems still need idempotency or transactions." }
+  ],
+  "example": [
+    { "type": "p", "text": "**Counting page views per minute** for a dashboard, with mobile clients that may report late." },
+    { "type": "steps", "items": [
+      "Events carry `eventTime` set on the device. The job uses 1-minute **tumbling windows** by event time, keyed by page.",
+      "A watermark is set to the maximum event time seen minus 30 seconds, so the window 10:05 closes at about 10:06:30.",
+      "A phone reconnects and sends an event stamped 10:05:40 at 10:07:10. The watermark has passed, so it is **late**. Allowed lateness of 5 minutes updates the 10:05 count and emits a correction.",
+      "The job crashes at 10:08. It restarts from the checkpoint at 10:07:45 and replays events from that offset. Counts continue correctly.",
+      "The dashboard shows a figure that may be revised slightly for several minutes. That is the price of correctness with late data."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Stream processing", "gain": "Fresh results in seconds and a continuous view.", "cost": "State, time and late data make it harder than batch." },
+    { "choice": "Larger watermark delay", "gain": "Fewer late events dropped.", "cost": "Results are delayed." },
+    { "choice": "Event-time windows", "gain": "Correct results for out-of-order data.", "cost": "Need watermarks and more state." },
+    { "choice": "Frequent checkpoints", "gain": "Fast recovery with little replay.", "cost": "Overhead during normal processing." }
+  ],
+  "failures": [
+    { "scenario": "Late data dropped", "impact": "Counts are lower than the truth because stragglers arrived after the window closed.", "mitigation": "Set allowed lateness, emit corrections, and reconcile with a batch job." },
+    { "scenario": "State grows without bound", "impact": "Keys or windows that never expire fill memory or disk.", "mitigation": "Use TTLs on state and close windows with watermarks." },
+    { "scenario": "Skewed keys", "impact": "One key has most events, so one worker is overloaded.", "mitigation": "Pre-aggregate locally, split hot keys, or rebalance." },
+    { "scenario": "Duplicate output after recovery", "impact": "Replay re-emits results already written externally.", "mitigation": "Idempotent or transactional sinks." }
+  ],
+  "realWorld": [
+    { "tech": "Apache Flink and Kafka Streams", "usage": "Stateful stream processing with event-time windows and checkpoints." },
+    { "tech": "Apache Spark Structured Streaming", "usage": "Micro-batch and continuous processing with watermarks." },
+    { "tech": "Google Dataflow and Apache Beam", "usage": "The Dataflow model that formalised windows, watermarks and triggers." }
+  ],
+  "interview": {
+    "expect": [
+      "How would you compute a real-time dashboard of events per minute?",
+      "How do you handle late or out-of-order events?",
+      "How does the job recover after a crash?"
+    ],
+    "listenFor": [
+      "You choose a window type and justify it.",
+      "You distinguish event time from processing time and mention watermarks.",
+      "You describe checkpoints and replay."
+    ]
+  },
+  "quiz": [
+    { "q": "Which window type fits 'the user's visit, ended by 30 minutes of inactivity'?", "choices": ["Tumbling", "Sliding", "Session", "None"], "answer": 2, "why": "Session windows close after a gap of inactivity, so their lengths follow user behaviour." },
+    { "q": "What is a watermark?", "choices": ["A security mark", "An estimate that events older than a time T will no longer arrive, used to close windows", "A backup", "A partition key"], "answer": 1, "why": "It lets the processor decide when an event-time window is complete enough to emit." },
+    { "q": "How does a stream job restore state after a crash?", "choices": ["It starts from zero", "It loads the last checkpoint and replays input from the saved offsets", "It asks users to resend", "It cannot recover"], "answer": 1, "why": "A checkpoint holds state together with input positions, so replay brings the state to exactly where it was." },
+    { "q": "An event stamped 10:05 arrives at 10:20. Which time is 10:05?", "choices": ["Processing time", "Event time", "Watermark time", "Checkpoint time"], "answer": 1, "why": "Event time is when it happened at the source. Processing time is when the system saw it, 10:20 here." }
+  ],
+  "related": { "concepts": ["stream processing", "windowing", "watermarks"] },
+  "references": [
+    { "title": "Akidau et al., The Dataflow Model (VLDB 2015)", "url": "https://research.google/pubs/the-dataflow-model-a-practical-approach-to-balancing-correctness-latency-and-cost-in-massive-scale-unbounded-out-of-order-data-processing/", "note": "windows, watermarks and triggers", "checked": "2026-11-29" },
+    { "title": "Apache Flink: Timely stream processing", "url": "https://nightlies.apache.org/flink/flink-docs-stable/docs/concepts/time/", "note": "event time and watermarks", "checked": "2026-11-29" },
+    { "title": "Akidau, The world beyond batch: Streaming 101", "url": "https://www.oreilly.com/radar/the-world-beyond-batch-streaming-101/", "note": "a clear introduction", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

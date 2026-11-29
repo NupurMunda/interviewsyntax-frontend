@@ -1,0 +1,101 @@
+{
+  "slug": "delivery-semantics",
+  "title": "Delivery semantics: at-most, at-least and exactly once",
+  "module": "messaging",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-29",
+  "summary": "What a messaging system can promise when networks and consumers fail, and how 'exactly once' is really built from at-least-once plus idempotency.",
+  "prerequisites": ["queues-vs-logs", "partial-failure"],
+  "objectives": [
+    "Define at-most-once, at-least-once and exactly-once delivery.",
+    "Show how the order of 'process' and 'acknowledge' decides between loss and duplicates.",
+    "Explain why true exactly-once delivery is not possible, and what 'effectively once' means.",
+    "Build idempotent consumers using keys, deduplication and transactional writes."
+  ],
+  "problem": [
+    { "type": "p", "text": "A consumer receives a message, does the work and tells the broker it is done. If it crashes between the work and the acknowledgement, the broker cannot know whether the work happened. It must either deliver again (risking a duplicate) or not (risking a loss). Which it picks is the system's **delivery semantics**." },
+    { "type": "p", "text": "This is the partial failure problem inside messaging. There is no free option, but there is a well-understood recipe for getting correct results anyway." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 220, "alt": "Two orderings for a consumer. Acknowledge then process: a crash after acknowledging loses the message, so at-most-once. Process then acknowledge: a crash after processing but before acknowledging causes redelivery, so at-least-once with possible duplicates.", "caption": "The position of the acknowledgement decides which failure you get.",
+      "nodes": [
+        { "id": "a1", "label": "Ack first", "x": 10, "y": 20, "w": 110 },
+        { "id": "a2", "label": "Process", "x": 150, "y": 20, "w": 100 },
+        { "id": "a3", "label": "At-most-once", "sub": "crash = lost", "x": 400, "y": 20, "w": 170, "kind": "bad" },
+        { "id": "b1", "label": "Process", "x": 10, "y": 140, "w": 110 },
+        { "id": "b2", "label": "Ack", "x": 150, "y": 140, "w": 100 },
+        { "id": "b3", "label": "At-least-once", "sub": "crash = duplicate", "x": 400, "y": 140, "w": 170, "kind": "accent" }
+      ],
+      "edges": [ { "from": "a1", "to": "a2" }, { "from": "a2", "to": "a3", "dashed": true }, { "from": "b1", "to": "b2" }, { "from": "b2", "to": "b3", "dashed": true } ] },
+    { "type": "h", "text": "The three guarantees" },
+    { "type": "list", "items": [
+      "**At-most-once:** a message is delivered zero or one times. Never duplicated, but may be lost. Use for data where loss is acceptable (metrics samples, ephemeral updates).",
+      "**At-least-once:** delivered one or more times. Never lost, but may be duplicated. The usual default for work that matters.",
+      "**Exactly-once:** each message has its effect once. Desirable, and achievable only in a specific sense, below."
+    ] },
+    { "type": "p", "text": "Try it in the simulation: switch *ack* between 'after work' and 'before work', crash a consumer, and compare lost messages with duplicated work." },
+    { "type": "scene", "ref": "queue" },
+    { "type": "h", "text": "Why 'exactly once delivery' is not possible" },
+    { "type": "p", "text": "Over an unreliable network, a sender who does not get an acknowledgement cannot tell whether the message or the acknowledgement was lost (the Two Generals problem). To avoid loss it must resend, and then the receiver may see two copies. So what systems can offer is **exactly-once processing effect**, sometimes called **effectively once**: at-least-once delivery plus a mechanism that makes duplicates harmless." },
+    { "type": "h", "text": "Making duplicates harmless" },
+    { "type": "list", "items": [
+      "**Naturally idempotent operations:** 'set status to shipped' can be repeated. 'Add 1 to the count' cannot.",
+      "**Idempotency keys / deduplication table:** give each message a unique id. Before processing, record the id in a table with a unique constraint **in the same transaction** as the effect. A duplicate fails the insert and is skipped.",
+      "**Versioned or conditional writes:** `UPDATE ... WHERE version = n`, so a replay does nothing.",
+      "**Transactional processing within one system:** Kafka's transactions and idempotent producers let a read, a computation and a write back to Kafka commit atomically with the consumer's offset. This gives exactly-once **inside** Kafka's world, but side effects outside it (an email, a call to a payment API) still need idempotency."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**A consumer that credits loyalty points** for each order message." },
+    { "type": "steps", "items": [
+      "Naive: read the message, `points += 10`, ack. If the consumer crashes after the update but before the ack, the message is redelivered and the customer gets 20 points.",
+      "Make it idempotent: the message carries `orderId`. In one database transaction, `INSERT INTO processed(order_id)` (unique), then `UPDATE points`. A redelivery fails the insert, the transaction is rolled back, and the consumer just acks.",
+      "Because the dedupe record and the effect commit together, there is no window in which one exists without the other.",
+      "For the confirmation email (an external effect), pass the order id as an idempotency key to the email provider, or record 'email sent' in the same transaction as an outbox row, so it is sent once effectively.",
+      "Result: at-least-once delivery, exactly-once effect, no lost points and no double credit."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "At-most-once", "gain": "Simple and fast, with no duplicates.", "cost": "Messages can be lost." },
+    { "choice": "At-least-once with idempotent consumers", "gain": "No loss and correct results.", "cost": "Every consumer must handle duplicates, and a dedupe store must be kept." },
+    { "choice": "Broker-level transactions", "gain": "Exactly-once within the platform.", "cost": "Lower throughput and no help with outside side effects." },
+    { "choice": "Long deduplication windows", "gain": "Catches late duplicates.", "cost": "More storage, and a bound on how long you can protect." }
+  ],
+  "failures": [
+    { "scenario": "Crash between work and ack", "impact": "The message is redelivered and work is repeated.", "mitigation": "Idempotent processing with a dedupe key committed with the effect." },
+    { "scenario": "Ack before work", "impact": "A crash loses the message permanently.", "mitigation": "Acknowledge only after the work is durable." },
+    { "scenario": "Dedupe store separate from the effect", "impact": "The key is recorded but the effect fails, or the reverse, so there is still a gap.", "mitigation": "Commit both in one transaction, or make the effect itself idempotent." },
+    { "scenario": "Duplicates from the producer", "impact": "A producer retry publishes the same event twice.", "mitigation": "Use idempotent producers or include a business key for deduplication downstream." }
+  ],
+  "realWorld": [
+    { "tech": "Kafka idempotent producer and transactions", "usage": "Avoid duplicates on produce and allow atomic consume-process-produce." },
+    { "tech": "SQS FIFO deduplication and Pub/Sub", "usage": "Offer deduplication windows and at-least-once delivery." },
+    { "tech": "Stripe idempotency keys", "usage": "The same idea at the API level." }
+  ],
+  "interview": {
+    "expect": [
+      "Is exactly-once delivery possible?",
+      "How do you avoid processing a message twice?",
+      "What happens if a consumer crashes after processing but before acknowledging?"
+    ],
+    "listenFor": [
+      "You explain that it is built from at-least-once plus idempotency.",
+      "You commit the dedupe record with the effect.",
+      "You distinguish effects inside the system from external side effects."
+    ]
+  },
+  "quiz": [
+    { "q": "A consumer acknowledges first and then processes, and crashes mid-work. Which semantics is this?", "choices": ["At-least-once","Exactly-once","At-most-once, so the message is lost","Ordered delivery"], "answer": 2, "why": "The broker has already removed the message, so the unfinished work is never retried." },
+    { "q": "What is the practical way to get an exactly-once effect?", "choices": ["At-least-once delivery combined with idempotent processing","Reliable networks","Delete the broker","Shorter timeouts"], "answer": 0, "why": "Redelivery guarantees no loss, and idempotency makes the duplicates harmless." },
+    { "q": "Where should the processed-message id be recorded?", "choices": ["In a log file only","Nowhere","In the producer","In the same transaction as the effect"], "answer": 3, "why": "Committing both together means there is no state where the effect happened but the id was not saved, or the reverse." },
+    { "q": "Which operation is naturally idempotent?", "choices": ["Increment a counter","Set a user's status to 'shipped'","Append a line to a file","Charge a card"], "answer": 1, "why": "Setting a value to a fixed result gives the same state however many times it runs." }
+  ],
+  "related": { "concepts": ["delivery semantics", "idempotent consumer", "exactly-once"] },
+  "references": [
+    { "title": "Confluent: Exactly-once semantics are possible", "url": "https://www.confluent.io/blog/exactly-once-semantics-are-possible-heres-how-apache-kafka-does-it/", "note": "what Kafka's guarantee does and does not cover", "checked": "2026-11-29" },
+    { "title": "Akkoyunlu et al., Some constraints and tradeoffs in the design of network communications (Two Generals)", "url": "https://dl.acm.org/doi/10.1145/800213.806523", "note": "the impossibility result", "checked": "2026-11-29" },
+    { "title": "Amazon SQS FIFO queues: Exactly-once processing", "url": "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/FIFO-queues-exactly-once-processing.html", "note": "deduplication in a managed queue", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

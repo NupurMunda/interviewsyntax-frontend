@@ -1,0 +1,93 @@
+{
+  "slug": "api-styles",
+  "title": "REST, gRPC and GraphQL",
+  "module": "networking",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-29",
+  "summary": "Three ways to design the contract between a client and a service, and how to choose between them.",
+  "prerequisites": ["http-versions"],
+  "objectives": [
+    "Describe REST resources, verbs, status codes and cacheability.",
+    "Describe gRPC: typed contracts, Protocol Buffers, HTTP/2 and streaming.",
+    "Describe GraphQL: a single endpoint where the client chooses the fields, and its costs.",
+    "Pick a style for public APIs, internal services and mobile clients, and explain versioning."
+  ],
+  "problem": [
+    { "type": "p", "text": "An API is a contract: what a client may ask for, what it gets back and what can go wrong. The contract outlives any implementation, because clients you do not control depend on it. Choosing its style affects performance, caching, tooling and how easily it can change." },
+    { "type": "callout", "text": "There is no best style. REST is the default for public HTTP APIs, gRPC is common between internal services, and GraphQL helps when many different clients need different slices of the same data." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 230, "alt": "Three clients: a REST client calls several resource URLs, a gRPC client calls typed methods over HTTP/2, and a GraphQL client sends one query to a single endpoint that returns exactly the requested fields.", "caption": "Same data, three shapes of conversation.",
+      "nodes": [
+        { "id": "r", "label": "REST", "sub": "GET /orders/42", "x": 10, "y": 10, "w": 170, "h": 54 },
+        { "id": "g", "label": "gRPC", "sub": "GetOrder(id)", "x": 10, "y": 90, "w": 170, "h": 54 },
+        { "id": "q", "label": "GraphQL", "sub": "query { order { items } }", "x": 10, "y": 170, "w": 190, "h": 54 },
+        { "id": "s", "label": "Service", "x": 400, "y": 90, "w": 140, "h": 54, "kind": "accent" }
+      ],
+      "edges": [ { "from": "r", "to": "s" }, { "from": "g", "to": "s" }, { "from": "q", "to": "s" } ] },
+    { "type": "h", "text": "REST" },
+    { "type": "p", "text": "Resources are named by URLs (`/orders/42`) and manipulated with standard HTTP methods: GET reads, POST creates, PUT replaces, PATCH changes part, DELETE removes. Status codes carry the outcome (200, 201, 400, 404, 409, 429, 500). It is stateless: each request carries what the server needs. Because GET is safe and has defined caching rules, REST works naturally with browsers, proxies and CDNs." },
+    { "type": "h", "text": "gRPC" },
+    { "type": "p", "text": "The contract is written in a schema language (Protocol Buffers) that generates typed client and server code. Messages are a compact binary format sent over HTTP/2, with built-in support for streaming in either direction, deadlines and cancellation. It is efficient and strongly typed, but browsers need a proxy layer (gRPC-Web), and binary payloads are harder to inspect." },
+    { "type": "h", "text": "GraphQL" },
+    { "type": "p", "text": "One endpoint accepts a query that names exactly the fields the client wants, across related objects, in a single round trip. That removes *over-fetching* (data you did not need) and *under-fetching* (needing several calls). The costs: caching is harder because everything is a POST to one URL, a naive resolver can issue a database query per item (the **N+1 problem**), and a client can write an expensive query, so servers need depth and cost limits." },
+    { "type": "h", "text": "Versioning and change" },
+    { "type": "list", "items": [
+      "Prefer **additive** changes: new optional fields and endpoints that old clients ignore.",
+      "Never repurpose a field. Deprecate it, warn, and remove only after usage drops.",
+      "Introduce a new version (`/v2`, or a new schema field) only for breaking changes, and run both while clients migrate."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**An order screen in a mobile app** needs the order, its items and the customer's name." },
+    { "type": "steps", "items": [
+      "**REST:** `GET /orders/42`, then `GET /orders/42/items`, then `GET /customers/7`. Three round trips on a slow phone, unless the server offers an embedded or composite endpoint.",
+      "**GraphQL:** one query asks for the order, its item names and prices, and the customer's name. One round trip and no unused fields, but the server must batch item and customer lookups to avoid N+1.",
+      "**gRPC between services:** the order service calls the inventory service through generated `CheckStock` methods with deadlines. Internal, typed and efficient; no need for a browser to call it.",
+      "**Decision:** a public developer API uses REST for reach and caching; the mobile backend may add GraphQL; services talk gRPC internally."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "REST", "gain": "Simple, cacheable, understood by every tool and developer.", "cost": "Over- and under-fetching, and many round trips for complex screens." },
+    { "choice": "gRPC", "gain": "Compact, fast, typed contracts, streaming and deadlines.", "cost": "Not browser-native, binary payloads are harder to debug, and it needs tooling and discipline for schema changes." },
+    { "choice": "GraphQL", "gain": "Clients get exactly what they need in one call, and the schema is self-documenting.", "cost": "Harder caching and rate limiting, N+1 queries, and query cost control." },
+    { "choice": "Strict versioning", "gain": "Clients never break unexpectedly.", "cost": "You must run and support several versions." }
+  ],
+  "failures": [
+    { "scenario": "Breaking change released silently", "impact": "Clients crash because a field was removed or changed type.", "mitigation": "Add contract tests, keep changes additive and announce deprecations." },
+    { "scenario": "N+1 queries in GraphQL", "impact": "One query triggers hundreds of database calls and overloads the backend.", "mitigation": "Batch and cache lookups (for example with a DataLoader pattern) and limit query depth and cost." },
+    { "scenario": "Chatty REST clients", "impact": "A screen needs a dozen calls, which are slow on mobile networks and multiply server load.", "mitigation": "Add aggregate endpoints or a backend-for-frontend." },
+    { "scenario": "No deadlines on internal calls", "impact": "One slow service makes callers wait indefinitely, and the delay cascades.", "mitigation": "Set and propagate deadlines. gRPC has them built in." }
+  ],
+  "realWorld": [
+    { "tech": "Stripe and GitHub (REST)", "usage": "Large public REST APIs with versioning and clear resource models. GitHub also offers a GraphQL API." },
+    { "tech": "Google and many microservice stacks (gRPC)", "usage": "gRPC grew out of Google's internal RPC system and is widely used for service-to-service calls." },
+    { "tech": "Facebook, Shopify (GraphQL)", "usage": "GraphQL began at Facebook to serve varied mobile clients, and is used for storefront and app APIs." }
+  ],
+  "interview": {
+    "expect": [
+      "How would you design the API for this system?",
+      "REST or gRPC or GraphQL, and why?",
+      "How would you evolve the API without breaking clients?"
+    ],
+    "listenFor": [
+      "You choose by consumer (public, mobile, internal), not by fashion.",
+      "You name concrete endpoints or methods, and the status codes or errors that go with them.",
+      "You raise versioning and backward compatibility."
+    ]
+  },
+  "quiz": [
+    { "q": "Which style is the most natural fit for caching responses in a CDN?", "choices": ["REST with GET requests", "GraphQL over POST", "gRPC streaming", "All are equally cacheable"], "answer": 0, "why": "GET requests to distinct URLs have standard caching semantics that CDNs and browsers understand. GraphQL sends POSTs to one URL, which needs extra work to cache." },
+    { "q": "What is the N+1 problem in GraphQL?", "choices": ["Needing N+1 servers", "A resolver issuing one query per item in a list, instead of batching", "N+1 schema versions", "A query with N fields"], "answer": 1, "why": "Loading a list and then separately loading related data for each element produces many queries. Batching lookups avoids it." },
+    { "q": "Which change is backward compatible for existing clients?", "choices": ["Renaming a field", "Removing an optional field", "Adding a new optional field", "Changing a field's type"], "answer": 2, "why": "Old clients ignore fields they do not know about. Renaming, removing or retyping fields breaks them." },
+    { "q": "A set of internal services needs efficient typed calls with deadlines and streaming. Which fits best?", "choices": ["gRPC", "Plain HTML forms", "Polling", "SOAP over email"], "answer": 0, "why": "gRPC offers generated typed clients, HTTP/2 streaming, deadlines and cancellation, which suits service-to-service communication." }
+  ],
+  "related": { "concepts": ["REST", "gRPC", "GraphQL", "API versioning"] },
+  "references": [
+    { "title": "Fielding: Architectural Styles and the Design of Network-based Software Architectures, chapter 5 (REST)", "url": "https://ics.uci.edu/~fielding/pubs/dissertation/rest_arch_style.htm", "note": "where REST was defined", "checked": "2026-11-29" },
+    { "title": "gRPC: Introduction and core concepts", "url": "https://grpc.io/docs/what-is-grpc/introduction/", "note": "RPCs, streaming and Protocol Buffers", "checked": "2026-11-29" },
+    { "title": "GraphQL: Learn", "url": "https://graphql.org/learn/", "note": "queries, schemas and execution", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

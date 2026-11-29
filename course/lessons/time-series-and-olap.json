@@ -1,0 +1,107 @@
+{
+  "slug": "time-series-and-olap",
+  "title": "Time-series, OLAP and data pipelines",
+  "module": "storage-and-search",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-30",
+  "summary": "Storing and querying huge streams of measurements and events: columnar storage, downsampling and the path from operational data to analytics.",
+  "prerequisites": ["indexing", "queues-vs-logs"],
+  "objectives": [
+    "Contrast OLTP and OLAP workloads and the storage each prefers.",
+    "Explain columnar storage and why it speeds analytical scans.",
+    "Describe time-series databases: append-heavy writes, time partitioning, downsampling and retention.",
+    "Outline a pipeline from operational systems to a warehouse or data lake, and the lambda and kappa ideas."
+  ],
+  "problem": [
+    { "type": "p", "text": "Metrics, logs, sensor readings and clickstreams arrive in enormous volume, mostly as appends, and are queried in a different way from application data: not 'fetch order 42' but 'average latency per minute over the last month, grouped by region'. A database tuned for single-row transactions handles this poorly. Different workloads need different storage." },
+    { "type": "callout", "text": "Running heavy analytical queries on your production database is a classic way to slow down customers. Keeping operational and analytical data in separate systems protects both." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 230, "alt": "Operational databases and event logs feed a pipeline that loads a columnar warehouse or data lake. Analysts and dashboards query the warehouse, while time-series data goes to a time-series database with retention and downsampling.", "caption": "Operational systems on the left, analytical stores on the right, a pipeline between them.",
+      "nodes": [
+        { "id": "o", "label": "OLTP databases", "sub": "orders, users", "x": 10, "y": 20, "w": 160 },
+        { "id": "e", "label": "Event log", "sub": "clicks, metrics", "x": 10, "y": 150, "w": 160 },
+        { "id": "p", "label": "Pipeline", "sub": "ETL or streaming", "x": 240, "y": 85, "w": 140, "kind": "accent" },
+        { "id": "w", "label": "Warehouse / lake", "sub": "columnar, OLAP", "x": 450, "y": 20, "w": 170 },
+        { "id": "t", "label": "Time-series DB", "sub": "retention, rollups", "x": 450, "y": 150, "w": 170 }
+      ],
+      "edges": [ { "from": "o", "to": "p" }, { "from": "e", "to": "p" }, { "from": "p", "to": "w" }, { "from": "p", "to": "t" } ] },
+    { "type": "h", "text": "OLTP and OLAP" },
+    { "type": "list", "items": [
+      "**OLTP** (online transaction processing): many small reads and writes of individual records, low latency, strong consistency. Row-oriented relational databases.",
+      "**OLAP** (online analytical processing): fewer, big queries that scan and aggregate millions or billions of rows across a few columns. Throughput matters more than single-row latency."
+    ] },
+    { "type": "h", "text": "Columnar storage" },
+    { "type": "p", "text": "A row store keeps all of a row's fields together, which is ideal for fetching one record. A **column store** keeps each column together. A query such as `SELECT avg(price) FROM sales WHERE region = 'EU'` reads only the `price` and `region` columns, not the dozens of other fields. Values within a column are alike, so they **compress** very well (run-length, dictionary and delta encoding), and the CPU can process them in vectorised batches. Scans can be 10 to 100 times faster than on a row store. The cost: writing or updating a single row touches many column files, so these stores prefer batch loads of immutable data." },
+    { "type": "h", "text": "Time-series databases" },
+    { "type": "p", "text": "Data is a stream of `(timestamp, series, value)` measurements, almost always **appended in time order** and queried by time range. Specialised stores take advantage:" },
+    { "type": "list", "items": [
+      "**Partition by time** (a chunk per day), so old data is dropped by deleting a whole partition, and recent data stays hot.",
+      "**Compression** exploiting regular timestamps and slowly changing values (delta-of-delta, XOR encoding), reaching a few bytes per point.",
+      "**Downsampling (rollups):** keep raw data for 7 days, 1-minute averages for 90 days and hourly averages for 2 years. Storage stays bounded and long-range queries stay fast.",
+      "**Retention policies** that expire data automatically.",
+      "**High cardinality** (millions of distinct series from tags such as user id or pod name) is the main scaling hazard, because each series carries index overhead."
+    ] },
+    { "type": "h", "text": "Pipelines" },
+    { "type": "list", "items": [
+      "**ETL / ELT:** extract data from operational systems, transform it, and load it into a warehouse. ELT loads raw data first and transforms inside the warehouse.",
+      "**Batch** runs on a schedule (hourly or nightly): simple and efficient. **Streaming** updates continuously.",
+      "**Lambda architecture:** a batch layer for exact results plus a speed layer for fresh approximate ones, merged at query time. Powerful but means two codebases.",
+      "**Kappa architecture:** use a single streaming path and reprocess from the log when logic changes.",
+      "**Data lake:** raw files (such as Parquet) in object storage, queried in place by engines like Spark and Trino. A **lakehouse** adds table formats with transactions on top."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**Monitoring 10,000 servers**, each reporting 50 metrics every 10 seconds." },
+    { "type": "steps", "items": [
+      "Write rate: `10,000 × 50 / 10 = 50,000` points per second, almost all appends to the current time partition.",
+      "Raw storage at about 2 bytes per point after compression is `50,000 × 2 × 86,400 ≈ 8.6 GB` a day. Kept for 7 days, about 60 GB.",
+      "A rollup job writes 1-minute averages (6× fewer points) kept for 90 days, and 1-hour averages kept for 2 years. A 'CPU over the last year' chart reads the hourly rollup, so it returns instantly.",
+      "Series cardinality is 500,000 (10,000 servers × 50 metrics). If someone adds a `request_id` tag to a metric, cardinality explodes into millions per hour, so the system limits tags to bounded values.",
+      "Business analytics are separate: nightly ELT copies orders and clickstream events to a columnar warehouse, where analysts run large aggregations without touching the production database."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Columnar storage", "gain": "Fast, compact analytical scans.", "cost": "Slow single-row updates, so batch loading is preferred." },
+    { "choice": "Downsampling", "gain": "Bounded storage and fast long-range queries.", "cost": "Lost detail in old data." },
+    { "choice": "Separate OLAP store", "gain": "Analytics do not slow production.", "cost": "Data is delayed and duplicated, and the pipeline must be run." },
+    { "choice": "Lambda architecture", "gain": "Exact plus fresh results.", "cost": "Two code paths that must agree." }
+  ],
+  "failures": [
+    { "scenario": "High-cardinality explosion", "impact": "Adding an unbounded tag creates millions of series, exhausting memory and slowing queries.", "mitigation": "Limit tag values, review new metrics and set cardinality caps." },
+    { "scenario": "Analytics on the production database", "impact": "A large report locks or saturates the OLTP system and slows customers.", "mitigation": "Use replicas or a warehouse for analytics." },
+    { "scenario": "Pipeline lag or silent data loss", "impact": "Dashboards are stale or missing data without anyone noticing.", "mitigation": "Monitor freshness and row counts, and make loads idempotent and replayable." },
+    { "scenario": "Out-of-order and late points", "impact": "Aggregates for a closed window are wrong.", "mitigation": "Allow late writes within a bound, and re-compute rollups." }
+  ],
+  "realWorld": [
+    { "tech": "Prometheus, InfluxDB and TimescaleDB", "usage": "Time-series databases with retention and downsampling." },
+    { "tech": "BigQuery, Snowflake, Redshift and ClickHouse", "usage": "Columnar analytical engines for large scans and aggregation." },
+    { "tech": "Apache Parquet and Iceberg on object storage", "usage": "Columnar file and table formats used in data lakes." }
+  ],
+  "interview": {
+    "expect": [
+      "Design a metrics or monitoring system.",
+      "Why not run analytics on the production database?",
+      "How do you store years of time-series data cost-effectively?"
+    ],
+    "listenFor": [
+      "You explain columnar storage and why it fits scans.",
+      "You use retention and downsampling to bound cost.",
+      "You separate operational and analytical stores with a pipeline."
+    ]
+  },
+  "quiz": [
+    { "q": "Why are column stores fast for 'average price by region' over billions of rows?", "choices": ["They use less CPU","They avoid disks","They read only the needed columns, and similar values compress well","They skip aggregation"], "answer": 2, "why": "Scanning two compressed columns reads far less data than scanning entire rows." },
+    { "q": "What does downsampling do?", "choices": ["Replaces old raw points with coarser aggregates to bound storage","Deletes all data","Encrypts the series","Adds replicas"], "answer": 0, "why": "Keeping minute or hour averages for older data preserves trends while shrinking storage and speeding long-range queries." },
+    { "q": "Why is high cardinality dangerous for a time-series database?", "choices": ["Too few series","It forces batch mode","It disables compression","Each distinct series adds index and memory overhead, so unbounded tags can exhaust resources"], "answer": 3, "why": "Series count, not just point count, drives memory and index size." },
+    { "q": "Which workload is OLAP?", "choices": ["Fetching a user profile by id","Aggregating revenue per region over three years","Updating a cart","Inserting an order"], "answer": 1, "why": "Large scans with aggregation across many rows are analytical queries." }
+  ],
+  "related": { "concepts": ["OLAP", "columnar", "time series", "data pipeline"] },
+  "references": [
+    { "title": "Stonebraker et al., C-Store: A column-oriented DBMS (VLDB 2005)", "url": "https://people.csail.mit.edu/tdanford/6830papers/stonebraker-cstore.pdf", "note": "the case for column stores", "checked": "2026-11-30" },
+    { "title": "Pelkonen et al., Gorilla: A fast, scalable, in-memory time series database (VLDB 2015)", "url": "https://www.vldb.org/pvldb/vol8/p1816-teller.pdf", "note": "compression for time-series data", "checked": "2026-11-30" },
+    { "title": "Prometheus: Storage", "url": "https://prometheus.io/docs/prometheus/latest/storage/", "note": "retention and local time-series storage", "checked": "2026-11-30" }
+  ],
+  "video": null
+}

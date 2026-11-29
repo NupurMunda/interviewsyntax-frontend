@@ -1,0 +1,97 @@
+{
+  "slug": "pagination-and-idempotency-keys",
+  "title": "Pagination and idempotency keys",
+  "module": "networking",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-29",
+  "summary": "Two small API features that decide whether a system is correct under load and retries: paging through results and making writes safe to repeat.",
+  "prerequisites": ["api-styles"],
+  "objectives": [
+    "Compare offset, cursor (keyset) and token-based pagination, and say when each breaks.",
+    "Explain why retried writes can run twice, and how an idempotency key prevents it.",
+    "Design the server side of an idempotency key: storage, expiry, concurrent requests and mismatched payloads.",
+    "Choose safe defaults and limits for list endpoints."
+  ],
+  "problem": [
+    { "type": "p", "text": "**Lists** can be huge. Returning everything at once is slow and costly, so APIs return pages. But data changes while a client is paging, and a naive scheme can skip or repeat items, or become very slow deep into the list." },
+    { "type": "p", "text": "**Writes** can be retried. A timeout does not tell the client whether a request ran, so clients and proxies retry. Without protection, a retried 'create order' or 'transfer money' runs twice. An **idempotency key** makes the repeat harmless." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 200, "alt": "A client sends a write with an idempotency key. The server looks the key up in a store. If the key is new it performs the write and saves the result; if it has been seen it returns the saved result without repeating the write.", "caption": "The key turns 'do this' into 'make sure this has been done once'.",
+      "nodes": [
+        { "id": "c", "label": "Client", "sub": "Idempotency-Key: abc", "x": 10, "y": 70, "w": 150, "h": 54 },
+        { "id": "s", "label": "Server", "x": 240, "y": 70, "w": 110, "h": 54, "kind": "accent" },
+        { "id": "k", "label": "Key store", "sub": "key, status, result", "x": 440, "y": 10, "w": 150, "h": 54 },
+        { "id": "w", "label": "Write", "sub": "once", "x": 440, "y": 130, "w": 150, "h": 54 }
+      ],
+      "edges": [ { "from": "c", "to": "s" }, { "from": "s", "to": "k", "label": "seen?" }, { "from": "s", "to": "w", "label": "if new" } ] },
+    { "type": "h", "text": "Pagination" },
+    { "type": "list", "items": [
+      "**Offset and limit** (`?offset=1000&limit=20`): simple and allows jumping to a page. But the database must still walk past the first 1,000 rows, so deep pages are slow, and if rows are inserted or deleted between requests, items shift: you can see one twice or miss one.",
+      "**Cursor (keyset) pagination** (`?after=LAST_ID&limit=20`): ask for rows after the last one seen, using an indexed sort key such as `(created_at, id)`. Cost stays flat however deep you go, and results are stable under inserts. You lose the ability to jump to page 50.",
+      "**Opaque tokens:** return a `next_page_token` that encodes the cursor, so the server can change its internals without breaking clients."
+    ] },
+    { "type": "p", "text": "Always cap `limit`, give a default, use a **deterministic total order** (add a unique tie-breaker such as the id), and say in the contract what happens to items added or removed mid-listing." },
+    { "type": "h", "text": "Idempotency keys" },
+    { "type": "p", "text": "An operation is **idempotent** if doing it several times has the same effect as doing it once. GET, PUT and DELETE are idempotent by definition; POST is not. For non-idempotent writes, the client generates a unique key (a random UUID) and sends it as a header. The server stores the key with the outcome:" },
+    { "type": "steps", "items": [
+      "On a request, atomically **insert the key** (with a unique constraint) as 'in progress', and perform the write in the same transaction where possible.",
+      "When the operation finishes, store the **response** against the key.",
+      "A repeat with the same key returns the stored response and does not run the work again.",
+      "If a second request arrives while the first is still running, return a conflict or wait, so the work cannot run twice concurrently.",
+      "If the same key arrives with a **different payload**, reject it as a client error.",
+      "Expire keys after a window, such as 24 hours, which is longer than any sensible retry."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**A payment API** and **a feed of transactions**." },
+    { "type": "steps", "items": [
+      "The client sends `POST /payments` with `Idempotency-Key: 7f3c…`. The network drops the reply. The client retries with the same key. The server finds the key, returns the original result, and the card is charged once.",
+      "The transaction list has millions of rows per account. With `offset=100000` the database scans 100,000 rows to discard them. Switching to `after=(2026-11-28T10:00:00Z, id 8841)` uses the index on `(created_at, id)` and always reads 20 rows.",
+      "While a user scrolls, new transactions arrive at the top. With offsets, each item shifts down one position, so the next page repeats the last row of the previous one. With a cursor, the page starts after the last item seen, so nothing repeats."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Offset pagination", "gain": "Simple, supports 'jump to page N' and total counts.", "cost": "Slow at depth, and unstable when data changes." },
+    { "choice": "Cursor pagination", "gain": "Constant cost and stable results.", "cost": "No random page access, and the cursor must be tied to a stable, indexed order." },
+    { "choice": "Storing idempotency results", "gain": "Retries are safe and return the original answer.", "cost": "Storage and a lookup on every write, plus key-expiry management." },
+    { "choice": "Total counts on every list", "gain": "Lets the UI show 'page 3 of 40'.", "cost": "Counting large tables is expensive, so offer it only where needed or as an estimate." }
+  ],
+  "failures": [
+    { "scenario": "Duplicate or skipped items", "impact": "Offset paging over changing data shows an item twice or never.", "mitigation": "Use cursors on a stable order with a unique tie-breaker." },
+    { "scenario": "Unbounded page size", "impact": "A client asks for limit=1000000 and ties up the database and network.", "mitigation": "Enforce a maximum limit and a sensible default." },
+    { "scenario": "Concurrent duplicate requests", "impact": "Two retries arrive at once, both see 'no key yet', and both perform the write.", "mitigation": "Insert the key under a unique constraint so only one wins, and make the other wait or fail." },
+    { "scenario": "Key reuse with different data", "impact": "A client bug reuses a key for a different request and silently gets the old result.", "mitigation": "Store a hash of the request and reject mismatches." }
+  ],
+  "realWorld": [
+    { "tech": "Stripe", "usage": "Supports an `Idempotency-Key` header on POST requests and returns the saved result for repeats within a window." },
+    { "tech": "GitHub and Twitter/X style APIs", "usage": "Use cursor-style pagination (Link headers or `next_cursor`) for large, changing lists." },
+    { "tech": "Databases", "usage": "Keyset pagination relies on an index over the sort columns, and a unique constraint is the usual way to enforce one key one write." }
+  ],
+  "interview": {
+    "expect": [
+      "How would you paginate a very large, frequently changing list?",
+      "How do you make a payment endpoint safe to retry?",
+      "What happens if two identical requests arrive at the same moment?"
+    ],
+    "listenFor": [
+      "You explain why offsets break and use a cursor on an indexed order.",
+      "You describe the key lifecycle: insert, execute, store result, replay, expire.",
+      "You handle concurrency and payload mismatches, not only the happy path."
+    ]
+  },
+  "quiz": [
+    { "q": "Why is deep offset pagination slow?", "choices": ["The network is slow", "The database still has to read and skip all the earlier rows", "Offsets are not allowed in SQL", "JSON is large"], "answer": 1, "why": "OFFSET n makes the database walk past n rows before returning any, so cost grows with depth. A keyset cursor starts at an index position instead." },
+    { "q": "What stops two simultaneous retries from both performing a write?", "choices": ["A longer timeout", "Inserting the idempotency key under a unique constraint so only one request wins", "Sorting the requests", "Compressing the body"], "answer": 1, "why": "A unique constraint is atomic: only one insert of that key succeeds, so only that request runs the work." },
+    { "q": "The same idempotency key arrives with a different request body. What should the server do?", "choices": ["Return the old result silently", "Run the new request", "Reject it as a client error", "Delete the key"], "answer": 2, "why": "It is almost certainly a client bug. Replaying the old result for a different request would hide it and could give wrong results." },
+    { "q": "Which HTTP methods are idempotent by definition?", "choices": ["POST and PATCH", "GET, PUT and DELETE", "Only GET", "None"], "answer": 1, "why": "Repeating a GET, PUT or DELETE has the same effect as doing it once. POST generally does not, which is why it needs a key." }
+  ],
+  "related": { "concepts": ["pagination", "idempotency key"] },
+  "references": [
+    { "title": "Stripe API: Idempotent requests", "url": "https://docs.stripe.com/api/idempotent_requests", "note": "a production design of the key", "checked": "2026-11-29" },
+    { "title": "Use The Index, Luke: Paging through results", "url": "https://use-the-index-luke.com/sql/partial-results/fetch-next-page", "note": "keyset pagination and why offsets are slow", "checked": "2026-11-29" },
+    { "title": "RFC 9110: HTTP Semantics (safe and idempotent methods)", "url": "https://www.rfc-editor.org/rfc/rfc9110", "note": "definitions of method properties", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

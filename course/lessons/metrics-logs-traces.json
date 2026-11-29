@@ -1,0 +1,102 @@
+{
+  "slug": "metrics-logs-traces",
+  "title": "Metrics, logs and traces",
+  "module": "security-and-observability",
+  "level": "core",
+  "minutes": 20,
+  "written": "2026-11-30",
+  "summary": "The three pillars of observability, what each is good for, and how to instrument a distributed system so that you can answer questions you did not predict.",
+  "prerequisites": ["request-lifecycle", "latency-and-throughput"],
+  "objectives": [
+    "Define metrics, logs and traces and say which question each answers best.",
+    "Explain the RED and USE methods and the four golden signals.",
+    "Describe structured logging, correlation ids and distributed trace propagation.",
+    "Control the cost: cardinality, sampling and retention."
+  ],
+  "problem": [
+    { "type": "p", "text": "A distributed system is too large to understand by reading code or logging into one machine. When users report 'it is slow', you must find out which of fifty services is responsible, and why, quickly. **Observability** is the ability to understand what is happening inside a system from the data it emits, including for problems you did not anticipate." },
+    { "type": "p", "text": "No single data type does it all. Three complement each other: metrics tell you **that** something is wrong, traces tell you **where**, and logs tell you **why**." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 230, "alt": "A request passes through three services. Each emits metrics, structured logs, and a span for a distributed trace. A trace id carried in headers links the spans into one trace.", "caption": "Every service emits all three signals, tied together by a trace id.",
+      "nodes": [
+        { "id": "a", "label": "Gateway", "sub": "span 1", "x": 10, "y": 80, "w": 120 },
+        { "id": "b", "label": "Orders", "sub": "span 2", "x": 200, "y": 80, "w": 120 },
+        { "id": "c", "label": "Payments", "sub": "span 3", "x": 390, "y": 80, "w": 120 },
+        { "id": "o", "label": "Telemetry backend", "sub": "metrics, logs, traces", "x": 200, "y": 160, "w": 220, "h": 54, "kind": "accent" }
+      ],
+      "edges": [ { "from": "a", "to": "b", "label": "trace-id" }, { "from": "b", "to": "c", "label": "trace-id" }, { "from": "b", "to": "o", "dashed": true } ] },
+    { "type": "h", "text": "Metrics" },
+    { "type": "p", "text": "Numbers sampled over time: counters (requests, errors), gauges (queue depth, memory) and histograms (latency distributions). Compact and cheap, they power **dashboards and alerts**. They show trends and percentiles but say little about individual requests. Use labels (service, route, status) to slice them, but keep label values **bounded** (high cardinality, such as a user id label, explodes storage)." },
+    { "type": "h", "text": "Logs" },
+    { "type": "p", "text": "Timestamped records of events: the detail of what happened. Emit **structured logs** (JSON with fields such as `level`, `service`, `trace_id`, `user_id`, `error`) so that they can be filtered and aggregated, instead of free text. Include a **correlation id** on every line for a request. Do not log secrets or personal data, and use levels sensibly. Logs are the most voluminous and expensive signal, so sample or limit verbose levels." },
+    { "type": "h", "text": "Traces" },
+    { "type": "p", "text": "A **trace** follows one request across services. It is a tree of **spans**, each recording an operation, its start time, duration and attributes. The calling service passes a **trace context** (trace id and parent span id) in headers (the W3C `traceparent` header), and each service creates child spans. The trace shows exactly where the time went, such as 'the 900 ms was a database call in the payments service'. Traces are usually **sampled**, since keeping all of them is costly: keep a small random share plus all errors and slow requests (tail-based sampling)." },
+    { "type": "h", "text": "What to measure" },
+    { "type": "list", "items": [
+      "**The four golden signals** (Google SRE): **latency**, **traffic**, **errors** and **saturation**.",
+      "**RED** for request-driven services: **R**ate, **E**rrors, **D**uration.",
+      "**USE** for resources such as CPU, disks and connection pools: **U**tilisation, **S**aturation, **E**rrors.",
+      "Measure from the **user's perspective** (what a client experiences) as well as internally."
+    ] },
+    { "type": "h", "text": "Instrumenting well" },
+    { "type": "list", "items": [
+      "Use a standard such as **OpenTelemetry** so that instrumentation is vendor-neutral.",
+      "Propagate trace context across every hop, including queues and background jobs.",
+      "Record latency as **histograms**, not averages, so percentiles can be computed.",
+      "Add the **business** dimension: orders placed, payments failed, so that you notice outcomes, not just infrastructure health."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**Investigating 'checkout is slow'** at 14:05." },
+    { "type": "steps", "items": [
+      "**Metrics:** the checkout dashboard shows p99 latency jumped from 400 ms to 3 s at 14:02, with error rate flat. Other endpoints are normal. So it is a latency problem in one flow, not an outage.",
+      "**Traces:** a trace of a slow checkout request shows 2.4 s in a single span, `payments.authorize`, which calls an external card processor. All other spans are normal.",
+      "**Logs:** filtering logs by that `trace_id` shows `payments` retrying the processor after timeouts, with `status=504` from the processor's gateway. Searching other traces finds the same pattern for every slow request.",
+      "**Action:** the team opens a ticket with the processor, enables a shorter timeout with a fallback to a second processor, and tracks recovery on the same latency metric.",
+      "Total time to find the cause: about 10 minutes, because each signal pointed to the next."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Metrics", "gain": "Cheap, fast, ideal for alerting and trends.", "cost": "Aggregated, with no per-request detail." },
+    { "choice": "Logs", "gain": "Rich detail for debugging.", "cost": "Volume and cost, and hard to search without structure." },
+    { "choice": "Traces", "gain": "Show the path and time breakdown for a request.", "cost": "Instrumentation effort and sampling trade-offs." },
+    { "choice": "High-cardinality labels", "gain": "Fine-grained slicing.", "cost": "Memory and cost can explode." }
+  ],
+  "failures": [
+    { "scenario": "Cardinality explosion", "impact": "A label such as user id or request id creates millions of series and crashes or bankrupts the metrics system.", "mitigation": "Bound label values, put detail in logs and traces instead." },
+    { "scenario": "Broken trace propagation", "impact": "A hop drops the headers, so traces are cut in pieces and the slow part is invisible.", "mitigation": "Standard middleware, tests for propagation and coverage checks for queues and jobs." },
+    { "scenario": "Sensitive data in logs", "impact": "Passwords, tokens or personal data leak through log storage.", "mitigation": "Redaction, an allow-list of fields and retention limits." },
+    { "scenario": "Alerting on averages", "impact": "Slow tails are hidden in a healthy-looking mean.", "mitigation": "Alert on percentiles and error rates." }
+  ],
+  "realWorld": [
+    { "tech": "Prometheus and Grafana", "usage": "Metrics collection, storage, querying and dashboards." },
+    { "tech": "OpenTelemetry, Jaeger and Zipkin", "usage": "Standard instrumentation and distributed tracing backends." },
+    { "tech": "ELK / OpenSearch, Loki and Datadog", "usage": "Log aggregation and search, and combined observability platforms." }
+  ],
+  "interview": {
+    "expect": [
+      "How would you monitor this system?",
+      "How do you debug a slow request across many services?",
+      "What metrics would you alert on?"
+    ],
+    "listenFor": [
+      "You name the golden signals or RED, and use percentiles.",
+      "You tie logs and traces together by an id.",
+      "You consider cost, such as sampling and cardinality."
+    ]
+  },
+  "quiz": [
+    { "q": "Which signal best shows where in a chain of services a request spent its time?", "choices": ["Metrics","DNS records","A CPU gauge","A distributed trace"], "answer": 3, "why": "A trace breaks one request into spans across services, with durations, so the slow hop stands out." },
+    { "q": "Why is a user id a bad metric label?", "choices": ["It is private","Millions of distinct values create too many series (high cardinality)","It is a string","Metrics cannot have labels"], "answer": 1, "why": "Every distinct label combination is a separate series, so unbounded values blow up storage and memory." },
+    { "q": "What does the 'S' in the golden signals stand for?", "choices": ["Speed","Security","Saturation","Sessions"], "answer": 2, "why": "Latency, traffic, errors and saturation: how full the most constrained resource is." },
+    { "q": "Why record latency as a histogram?", "choices": ["So percentiles like p99 can be computed, revealing the slow tail","Averages are impossible","To save disk","To avoid labels"], "answer": 0, "why": "A histogram keeps the distribution, so you can read the tail. An average hides it." }
+  ],
+  "related": { "concepts": ["observability", "metrics", "tracing", "logging"] },
+  "references": [
+    { "title": "OpenTelemetry: Observability primer", "url": "https://opentelemetry.io/docs/concepts/observability-primer/", "note": "signals and concepts", "checked": "2026-11-30" },
+    { "title": "W3C Trace Context", "url": "https://www.w3.org/TR/trace-context/", "note": "the traceparent header", "checked": "2026-11-30" },
+    { "title": "Google SRE Book: Monitoring distributed systems", "url": "https://sre.google/sre-book/monitoring-distributed-systems/", "note": "the four golden signals", "checked": "2026-11-30" }
+  ],
+  "video": null
+}

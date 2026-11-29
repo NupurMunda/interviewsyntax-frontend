@@ -1,0 +1,103 @@
+{
+  "slug": "walkthrough-rate-limiter",
+  "title": "Walkthrough: a distributed rate limiter",
+  "module": "walkthroughs",
+  "level": "core",
+  "minutes": 20,
+  "written": "2026-11-30",
+  "summary": "Designing an API rate limiter as a service: where it sits, the shared counter store, atomicity, clock issues and failure policy.",
+  "prerequisites": ["interview-steps", "rate-limiting", "gateways-and-proxies", "caching"],
+  "objectives": [
+    "Place a rate limiter in the architecture and choose its keys and rules.",
+    "Design a shared counter store with atomic updates and low latency.",
+    "Handle multi-region deployments, clock skew and hot keys.",
+    "Decide the failure policy: fail open or closed, and how to degrade."
+  ],
+  "problem": [
+    { "type": "p", "text": "Design a rate limiter that protects an API used by many clients: for example, 100 requests per minute per API key, with different limits per plan. It must add very little latency to each request, be accurate enough, run across many servers, and not become the thing that takes the system down." },
+    { "type": "p", "text": "The algorithms (token bucket, sliding window) are covered in the Rate limiting lesson. This walkthrough is about turning them into a **distributed system**." }
+  ],
+  "mechanics": [
+    { "type": "h", "text": "1. Requirements" },
+    { "type": "list", "items": [
+      "**Functional:** limit by key (API key, user, IP) and by rule (per endpoint, per plan); return `429` with `Retry-After` and rate limit headers; rules configurable without redeploy.",
+      "**Non-functional:** under 2 ms added latency; high availability (the limiter must not be a single point of failure); reasonably accurate (a small overrun is acceptable); works across many gateway servers and regions.",
+      "**Scale (assumed):** 500,000 requests per second across the fleet, 5 million distinct keys."
+    ] },
+    { "type": "h", "text": "2. Where it runs" },
+    { "type": "p", "text": "Check **at the edge**, before expensive work: in the API gateway or a middleware in each service, calling a shared limiter. Placing it at the gateway means rejected requests cost almost nothing. Local, in-process counters are fastest but each server only sees part of the traffic, so a global limit of 100 would be enforced as 100 per server. We need **shared state**." },
+    { "type": "diagram", "width": 640, "height": 240, "alt": "Gateway servers receive requests, call a rate limit check against a shared counter store such as Redis, and either forward the request to the service or return 429. Rules come from a configuration service and are cached locally.", "caption": "Many stateless gateways share counters in a fast store, and cache the rules locally.",
+      "nodes": [
+        { "id": "c", "label": "Clients", "x": 10, "y": 100, "w": 90 },
+        { "id": "g", "label": "Gateways", "sub": "check limit", "x": 140, "y": 90, "w": 120, "h": 54, "kind": "accent" },
+        { "id": "r", "label": "Counter store", "sub": "Redis cluster", "x": 330, "y": 20, "w": 150 },
+        { "id": "cf", "label": "Rules", "sub": "config service", "x": 330, "y": 170, "w": 150 },
+        { "id": "s", "label": "Backend services", "x": 520, "y": 90, "w": 110, "h": 54 }
+      ],
+      "edges": [ { "from": "c", "to": "g" }, { "from": "g", "to": "r", "label": "incr" }, { "from": "cf", "to": "g", "dashed": true }, { "from": "g", "to": "s", "label": "allowed" } ] },
+    { "type": "h", "text": "3. Algorithm and counter store" },
+    { "type": "p", "text": "Use a **token bucket** (allows bursts, tiny state per key) or a **sliding window counter** (smoother, more accurate at window boundaries). Each key stores a few numbers: tokens and last refill time, or two window counters. State per key is tiny: 5 million keys × 100 bytes is 500 MB, easily in memory." },
+    { "type": "p", "text": "The store must update atomically: two gateways checking the same key at the same moment must not both read 1 token and both allow. In Redis, run the check and update as a **single Lua script** (or an atomic `INCR` with expiry for a fixed window), so the read-modify-write cannot interleave. Try the simulation to see why fixed windows allow double bursts at a boundary." },
+    { "type": "scene", "ref": "ratelimit" },
+    { "type": "h", "text": "4. Scaling the store" },
+    { "type": "list", "items": [
+      "**Shard by key** with consistent hashing across a Redis cluster. 500,000 checks per second spread over, say, 10 shards is 50,000 per shard, within range for in-memory stores. Add replicas for availability.",
+      "**Hot keys:** one very busy client could overload one shard. Combine local pre-aggregation: each gateway keeps a local count and syncs to the store every few milliseconds, or takes tokens in **batches** (reserve 10 tokens at once), reducing store calls tenfold for slightly looser accuracy.",
+      "**Multi-region:** a single global counter adds cross-region latency to every request. Instead give each region a **share of the budget** (a 100 per minute limit becomes 50 and 50) and rebalance periodically, or accept per-region limits."
+    ] },
+    { "type": "h", "text": "5. Failure policy" },
+    { "type": "p", "text": "If the counter store is unreachable, decide in advance. **Fail open** (allow requests) keeps the product available but removes protection. **Fail closed** (reject) protects the backend but turns a limiter problem into an outage. Most public APIs fail open with a local fallback limiter (a conservative per-server limit), plus alerting. For abuse-sensitive endpoints such as login, a stricter local limit remains in force." }
+  ],
+  "example": [
+    { "type": "p", "text": "**A request arrives** for API key `k_42` on the 'pro' plan (1,000 per minute, burst 100)." },
+    { "type": "steps", "items": [
+      "The gateway looks up the rule from its local cache (refreshed every 30 seconds from the config service): pro plan, token bucket with refill 1,000 per minute and capacity 100.",
+      "It sends one Lua call to the shard owning `k_42`: refill tokens based on elapsed time (using the store's clock, not the gateway's, to avoid skew), take 1 if available, and return the remaining tokens and the reset time.",
+      "If a token was taken, the request continues and the response carries `X-RateLimit-Remaining`. If not, the gateway returns `429` with `Retry-After: 3`.",
+      "The shard fails over to its replica. For 2 seconds the check calls fail, and the gateway uses its local fallback limit and raises an alert. Afterwards state is slightly behind, since replication was asynchronous, so a few extra requests slip through, which is acceptable.",
+      "Total added latency: one in-region call to Redis, about 1 ms."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Shared counter store", "gain": "Accurate global limits.", "cost": "A network call per request and a critical dependency." },
+    { "choice": "Local counters only", "gain": "No added latency or dependency.", "cost": "Limits are approximate and scale with the number of servers." },
+    { "choice": "Batching tokens", "gain": "Far fewer store calls.", "cost": "Less precise, since tokens can be held by idle gateways." },
+    { "choice": "Fail open", "gain": "Availability.", "cost": "No protection during limiter outages." }
+  ],
+  "failures": [
+    { "scenario": "Counter store down", "impact": "Either unprotected (fail open) or an outage (fail closed).", "mitigation": "Replicas, a local fallback limit and alerts." },
+    { "scenario": "Race conditions", "impact": "Concurrent checks both pass, allowing more than the limit.", "mitigation": "Atomic scripts and server-side time." },
+    { "scenario": "Hot key", "impact": "A heavy client saturates one shard.", "mitigation": "Local aggregation, batching and per-shard capacity limits." },
+    { "scenario": "Rules misconfigured", "impact": "A wrong limit blocks all customers.", "mitigation": "Staged rollout, validation and quick rollback of rules." }
+  ],
+  "realWorld": [
+    { "tech": "Stripe and GitHub APIs", "usage": "Publish rate limits and return headers describing remaining quota." },
+    { "tech": "Envoy and Kong rate-limit plugins", "usage": "Gateway-level limiting using an external counter store." },
+    { "tech": "Cloudflare", "usage": "Rate limiting at the edge close to the client, in many locations." }
+  ],
+  "interview": {
+    "expect": [
+      "Design a distributed rate limiter.",
+      "How do you keep counts consistent across servers?",
+      "What happens if the rate limiter's store fails?"
+    ],
+    "listenFor": [
+      "A choice of algorithm with a reason.",
+      "Atomic updates in a shared store, and sharding.",
+      "An explicit failure policy and hot key handling."
+    ]
+  },
+  "quiz": [
+    { "q": "Why must the check-and-update be atomic?", "choices": ["For speed","To encrypt keys","Otherwise two concurrent requests can both see one token left and both be allowed","To reduce memory"], "answer": 2, "why": "Without atomicity, the read-modify-write steps of different requests interleave, exceeding the limit." },
+    { "q": "If the counter store is unreachable, what is a common policy for a public API?", "choices": ["Fail open with a conservative local limit and an alert","Reject everything","Delete the limits","Restart all clients"], "answer": 0, "why": "Keeping the product available matters, with a local limit retaining some protection." },
+    { "q": "How does batching tokens reduce load on the store?", "choices": ["It stores fewer keys","It uses UDP","It disables limits","Each gateway takes several tokens per call and spends them locally"], "answer": 3, "why": "One store call serves many requests, at the cost of slightly less precise accounting." },
+    { "q": "Why prefer the counter store's clock to each gateway's clock?", "choices": ["It is prettier","Gateway clocks differ, and refill calculations would then disagree","Gateways have no clocks","It saves bandwidth"], "answer": 1, "why": "A single time source avoids skew between servers when computing how many tokens to add." }
+  ],
+  "related": { "concepts": ["rate limiter", "token bucket", "distributed counters"] },
+  "references": [
+    { "title": "Stripe: Scaling your API with rate limiters", "url": "https://stripe.com/blog/rate-limiters", "note": "limiter types in production", "checked": "2026-11-30" },
+    { "title": "Redis documentation: Rate limiting patterns (INCR)", "url": "https://redis.io/docs/latest/commands/incr/#pattern-rate-limiter", "note": "atomic counters with expiry", "checked": "2026-11-30" },
+    { "title": "Envoy: Global rate limiting", "url": "https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/other_features/global_rate_limiting", "note": "a gateway calling a shared limiter", "checked": "2026-11-30" }
+  ],
+  "video": null
+}

@@ -8,7 +8,10 @@ import { describe, it } from 'node:test';
 const parses = (source) => spawnSync(process.execPath, ['--input-type=module', '--check'], { input: source, encoding: 'utf8' });
 
 describe('page scripts', () => {
-  for (const file of readdirSync(new URL('../js/', import.meta.url)).filter((f) => f.endsWith('.js'))) {
+  // Every module under js/, including js/course/ and its scenes.
+  const scripts = (dir = '') => readdirSync(new URL(`../js/${dir}`, import.meta.url), { withFileTypes: true })
+    .flatMap((entry) => (entry.isDirectory() ? scripts(`${dir}${entry.name}/`) : entry.name.endsWith('.js') ? [`${dir}${entry.name}`] : []));
+  for (const file of scripts()) {
     it(`${file} parses as a module`, () => {
       const result = parses(readFileSync(new URL(`../js/${file}`, import.meta.url), 'utf8'));
       assert.equal(result.status, 0, result.stderr);

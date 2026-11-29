@@ -1,0 +1,100 @@
+{
+  "slug": "graceful-degradation",
+  "title": "Graceful degradation and fallbacks",
+  "module": "reliability",
+  "level": "core",
+  "minutes": 12,
+  "written": "2026-11-29",
+  "summary": "Keeping the important parts working when parts fail: feature tiers, static fallbacks, feature flags and kill switches.",
+  "prerequisites": ["circuit-breakers-and-bulkheads", "rate-limiting"],
+  "objectives": [
+    "Classify features as essential or optional and decide the fallback for each.",
+    "Describe common fallbacks: stale cache, defaults, static pages, read-only mode.",
+    "Use feature flags and kill switches to remove load or bad code quickly.",
+    "Plan and test degraded modes so they work when needed."
+  ],
+  "problem": [
+    { "type": "p", "text": "Failures are inevitable, so the real question is what users experience when they happen. A system that is either fully working or completely down is brittle. A system that **loses features in order of importance** keeps serving its core purpose while engineers repair the rest." },
+    { "type": "p", "text": "That behaviour is designed in advance. You decide what matters most, what can be dropped, and what to show instead, before the incident." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 230, "alt": "Features ranked by importance. When load or failures rise, the system sheds optional features first: recommendations, then reviews, then search suggestions, while keeping browsing and checkout.", "caption": "Degrade from the outside in. Protect the core path.",
+      "nodes": [
+        { "id": "c", "label": "Core", "sub": "browse, cart, checkout", "x": 10, "y": 80, "w": 190, "h": 54, "kind": "ok" },
+        { "id": "m", "label": "Important", "sub": "search, reviews", "x": 230, "y": 80, "w": 170, "h": 54, "kind": "accent" },
+        { "id": "o", "label": "Optional", "sub": "recommendations, banners", "x": 430, "y": 80, "w": 200, "h": 54, "kind": "bad" }
+      ],
+      "edges": [ { "from": "o", "to": "m", "label": "shed first", "dashed": true }, { "from": "m", "to": "c", "label": "shed last", "dashed": true } ] },
+    { "type": "h", "text": "Decide the tiers up front" },
+    { "type": "p", "text": "List what the product does, and rank it. For a shop: checkout, cart and product pages are essential, search is important, and recommendations, personalised banners and 'recently viewed' are optional. During trouble, shed from the bottom, so that a failing recommendations service never stops a purchase." },
+    { "type": "h", "text": "Fallback techniques" },
+    { "type": "list", "items": [
+      "**Serve stale:** return the last cached value, even past its TTL, when the source is unavailable (`stale-if-error`). Slightly old is better than nothing.",
+      "**Defaults and generic content:** show 'popular items' instead of personalised ones.",
+      "**Static or pre-rendered pages:** serve a static copy of the page from a CDN, with dynamic parts dropped.",
+      "**Read-only mode:** if the primary database is down or overloaded, let people browse but disable writes, with a clear message.",
+      "**Reduced quality:** lower image sizes, shorter result lists, skipped expensive computations.",
+      "**Queue and promise:** accept the request, say it will be processed shortly, and process it when capacity returns (order acknowledged now, confirmation email later)."
+    ] },
+    { "type": "h", "text": "Controls to degrade on purpose" },
+    { "type": "list", "items": [
+      "**Feature flags:** turn features on or off at runtime without a deploy, and roll out gradually.",
+      "**Kill switches:** pre-built flags to disable a specific expensive or risky feature instantly. They reduce load during incidents and cut off a bad release faster than a rollback.",
+      "**Load-based automatic shedding:** the system sheds optional work when queue depth or latency crosses a threshold (see backpressure)."
+    ] },
+    { "type": "h", "text": "Make it real" },
+    { "type": "p", "text": "A degraded mode that was never exercised usually fails the first time it is needed. Include it in **game days** and automated tests: turn off a dependency, and check that the page still loads and shows the fallback. Make degradation **visible** to operators with metrics ('fallback served'), and **honest** to users with a short message." }
+  ],
+  "example": [
+    { "type": "p", "text": "**A ticketing site** during a high-demand on-sale, when its database is saturated." },
+    { "type": "steps", "items": [
+      "Monitoring shows write latency climbing. The team flips kill switches: personalised recommendations off, seat-map animations off, 'people viewing this event' counter off. Load on the database drops by about 30%.",
+      "The event pages are served from a CDN with a 5 second TTL and `stale-if-error`, so the browsing traffic hardly touches the origin.",
+      "A waiting room limits how many people enter checkout at once, which protects the database and keeps the purchase path responsive for those inside.",
+      "The reviews service is down. The page loads in full with the review section replaced by 'Reviews are temporarily unavailable'.",
+      "After the rush, the switches are turned back on one at a time. The incident review notes which fallbacks worked, and adds a missing one for the seat-hold service."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Serving stale data", "gain": "Availability during failures.", "cost": "Users may see outdated information." },
+    { "choice": "Read-only mode", "gain": "Keeps browsing alive while protecting writes.", "cost": "Users cannot complete actions." },
+    { "choice": "Feature flags", "gain": "Fast control over risk and load.", "cost": "Flag sprawl, and more code paths to test." },
+    { "choice": "Maintaining fallbacks", "gain": "Resilience.", "cost": "Extra code that is rarely exercised, which can rot." }
+  ],
+  "failures": [
+    { "scenario": "Untested fallback", "impact": "The fallback path has a bug, so the degraded mode fails as well.", "mitigation": "Regularly test with fault injection and game days." },
+    { "scenario": "Fallback depends on the failed component", "impact": "The 'cached' page needs the same database that is down.", "mitigation": "Make fallbacks independent: static assets, separate caches." },
+    { "scenario": "Silent degradation", "impact": "Users get worse results with no explanation, and the team does not notice for days.", "mitigation": "Emit metrics and alerts when fallbacks are used, and show clear messages." },
+    { "scenario": "No kill switch for the problem feature", "impact": "A rollback takes 30 minutes while load stays high.", "mitigation": "Pre-build switches for expensive or risky features, and know who can use them." }
+  ],
+  "realWorld": [
+    { "tech": "Netflix fallbacks", "usage": "Show a generic or cached list when personalisation is unavailable, so that playback still works." },
+    { "tech": "Feature-flag systems such as LaunchDarkly and Unleash", "usage": "Runtime control of features and gradual rollout." },
+    { "tech": "Queue-it and waiting rooms", "usage": "Limit entry during sales to protect checkout." }
+  ],
+  "interview": {
+    "expect": [
+      "What happens to your system when a dependency fails?",
+      "Which features would you drop first under heavy load?",
+      "How would you keep the site usable during a database outage?"
+    ],
+    "listenFor": [
+      "You rank features and name concrete fallbacks.",
+      "You mention kill switches and testing degraded modes.",
+      "You tell the user what is happening."
+    ]
+  },
+  "quiz": [
+    { "q": "What does graceful degradation mean?", "choices": ["Failing completely, but politely","Restarting automatically","Slowing every feature equally","Losing less important features first so the core keeps working"], "answer": 3, "why": "Features are shed in order of importance, so users can still do the essential things." },
+    { "q": "What is the main use of a kill switch?", "choices": ["Deploying faster","Disabling a specific feature instantly to cut load or stop a bad change","Encrypting data","Changing DNS"], "answer": 1, "why": "A switch removes the feature without a deploy or rollback, so the effect is nearly immediate." },
+    { "q": "Why should fallbacks be tested regularly?", "choices": ["They run constantly","Tests are free","A path that is rarely used tends to be broken when it is finally needed","Users demand it"], "answer": 2, "why": "Untested degraded modes often fail in unexpected ways exactly when the system is already in trouble." },
+    { "q": "Which is a good fallback for a failing recommendations service?", "choices": ["Show cached or popular items","Return a 500 error for the whole page","Block checkout","Retry forever"], "answer": 0, "why": "An optional feature should degrade quietly, so the main page and purchase path still work." }
+  ],
+  "related": { "concepts": ["graceful degradation", "fallback", "feature flags"] },
+  "references": [
+    { "title": "Google SRE Book: Handling overload (graceful degradation)", "url": "https://sre.google/sre-book/handling-overload/", "note": "degrading results under load", "checked": "2026-11-29" },
+    { "title": "Amazon Builders' Library: Avoiding fallback in distributed systems", "url": "https://aws.amazon.com/builders-library/avoiding-fallback-in-distributed-systems/", "note": "when fallbacks help and when they hurt", "checked": "2026-11-29" },
+    { "title": "Netflix Tech Blog: Making the Netflix API more resilient", "url": "https://netflixtechblog.com/making-the-netflix-api-more-resilient-a8ec62159c2d", "note": "fault tolerance and fallbacks in a large service", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

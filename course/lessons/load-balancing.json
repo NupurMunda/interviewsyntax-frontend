@@ -1,0 +1,101 @@
+{
+  "slug": "load-balancing",
+  "title": "Load balancing",
+  "module": "scalability",
+  "level": "core",
+  "minutes": 20,
+  "written": "2026-11-29",
+  "summary": "Spread requests over many servers: layers, algorithms, and what happens when a server fails.",
+  "prerequisites": ["stateless-services", "tcp-udp-tls"],
+  "objectives": [
+    "Explain what a load balancer does and where it sits.",
+    "Compare Layer 4 and Layer 7 balancing.",
+    "Compare round robin, least connections and hashing, and say when each is better.",
+    "Explain how health checks and failure handling work, and how to avoid the load balancer becoming a single point of failure."
+  ],
+  "problem": [
+    { "type": "p", "text": "Once a service runs on several servers, something must decide which server handles each request. A **load balancer** receives the traffic on one address and distributes it. It makes the group look like one service, hides failures from clients, and lets you add or remove servers without telling anyone." },
+    { "type": "p", "text": "A poor distribution wastes capacity: some servers sit idle while others queue. A good one accounts for differences in request cost and in server health." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 220, "alt": "Clients send requests to a load balancer, which forwards each request to one of three servers and checks their health.", "caption": "One entry point, several servers, and a health check loop.",
+      "nodes": [
+        { "id": "c", "label": "Clients", "x": 10, "y": 85, "w": 100 },
+        { "id": "lb", "label": "Load balancer", "sub": "algorithm + health checks", "x": 180, "y": 75, "w": 170, "h": 64, "kind": "accent" },
+        { "id": "s1", "label": "Server 1", "x": 480, "y": 10, "w": 130 },
+        { "id": "s2", "label": "Server 2", "x": 480, "y": 85, "w": 130 },
+        { "id": "s3", "label": "Server 3", "x": 480, "y": 160, "w": 130 }
+      ],
+      "edges": [ { "from": "c", "to": "lb" }, { "from": "lb", "to": "s1" }, { "from": "lb", "to": "s2" }, { "from": "lb", "to": "s3" } ] },
+    { "type": "h", "text": "Layers" },
+    { "type": "list", "items": [
+      "**Layer 4 (transport):** balances TCP or UDP connections by address and port, without reading the content. Very fast and simple, protocol-agnostic.",
+      "**Layer 7 (application):** understands HTTP, so it can route by URL path, host or header, terminate TLS, reuse backend connections, add headers and retry. More flexible, with more CPU cost."
+    ] },
+    { "type": "h", "text": "Algorithms" },
+    { "type": "list", "items": [
+      "**Round robin:** each server in turn. Simple and fair if requests cost about the same.",
+      "**Weighted round robin:** bigger servers get a larger share.",
+      "**Least connections (or least load):** send to the server with the fewest active requests. Better when requests vary in duration.",
+      "**Hashing** on the client address, a header or a key: the same client or key reaches the same server. Useful for cache affinity; consistent hashing keeps most assignments stable when servers change.",
+      "**Power of two choices:** pick two servers at random and use the less loaded one. It avoids global state and works surprisingly well."
+    ] },
+    { "type": "p", "text": "Try the simulation. With *Round robin*, requests are dealt out in turn even when some are slow, so one server can pile up. Switch to *Least connections* and compare. Then crash a server with health checks on and off." },
+    { "type": "scene", "ref": "loadbalancer" },
+    { "type": "h", "text": "Avoiding the new single point of failure" },
+    { "type": "p", "text": "A lone load balancer is itself a single point of failure. Run at least two in an active-passive pair (with a floating IP or failover) or active-active (behind DNS or anycast), and use managed load balancers where possible." }
+  ],
+  "example": [
+    { "type": "p", "text": "**An e-commerce site** with a product API (fast), a search API (variable) and image uploads (slow)." },
+    { "type": "steps", "items": [
+      "A Layer 7 balancer routes `/api/products` and `/api/search` to separate server pools by path, so a slow search never starves product pages.",
+      "Within the search pool, **least connections** keeps long queries from piling onto one server, which round robin would not prevent.",
+      "Image uploads go to their own pool with a long timeout. The balancer streams the body and does not buffer large uploads.",
+      "TLS ends at the balancer, which reuses warm connections to the backends, saving handshakes.",
+      "Two balancers sit in different zones, and health checks remove any failed server within a few seconds."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Layer 4", "gain": "High throughput, low overhead, works for any protocol.", "cost": "Cannot route by content or terminate application-level behaviour." },
+    { "choice": "Layer 7", "gain": "Content-based routing, TLS termination, retries and observability.", "cost": "More CPU, and the balancer must understand the protocol." },
+    { "choice": "Round robin", "gain": "Trivial and stateless.", "cost": "Ignores differences in request cost and server load." },
+    { "choice": "Least connections", "gain": "Adapts to uneven requests.", "cost": "The balancer must track state, and it can mislead if connections are long and idle." },
+    { "choice": "Hash-based affinity", "gain": "Cache hits and session locality.", "cost": "Uneven load if keys are skewed, and remapping when servers change." }
+  ],
+  "failures": [
+    { "scenario": "A server fails and health checks are off", "impact": "A share of requests keeps going to the dead server and fails.", "mitigation": "Active health checks, plus passive detection of errors, and automatic removal." },
+    { "scenario": "Thundering reconnect after a failure", "impact": "Traffic from the failed server lands on the others all at once and may overload them.", "mitigation": "Keep headroom, use slow start for returning servers, and limit retries." },
+    { "scenario": "Balancer is a single point of failure", "impact": "If it fails, the whole service is unreachable even though all servers are fine.", "mitigation": "Redundant balancers across failure domains." },
+    { "scenario": "Retry storms through the balancer", "impact": "Automatic retries on failure multiply load on already struggling servers.", "mitigation": "Retry budgets, limited attempts and backoff." }
+  ],
+  "realWorld": [
+    { "tech": "NGINX, HAProxy and Envoy", "usage": "Widely used software load balancers and proxies at Layer 4 and Layer 7." },
+    { "tech": "AWS Elastic Load Balancing", "usage": "Managed Application (Layer 7) and Network (Layer 4) load balancers spread across zones." },
+    { "tech": "Google Maglev", "usage": "A software Layer 4 balancer that uses consistent hashing to keep connections stable when backends change." }
+  ],
+  "interview": {
+    "expect": [
+      "Where would you put a load balancer, and which kind?",
+      "Which balancing algorithm would you pick, and why?",
+      "What if the load balancer itself fails?"
+    ],
+    "listenFor": [
+      "You choose the algorithm based on request cost variation and affinity needs.",
+      "You describe health checks and how failures are detected.",
+      "You remove the balancer as a single point of failure."
+    ]
+  },
+  "quiz": [
+    { "q": "Requests vary a lot in duration. Which algorithm usually spreads load best?", "choices": ["Round robin", "Least connections", "Random with no state", "Always the first server"], "answer": 1, "why": "Least connections sends new work to the server with the fewest active requests, so a server stuck on slow requests stops receiving more." },
+    { "q": "What can a Layer 7 balancer do that a Layer 4 balancer cannot?", "choices": ["Route by URL path or header", "Balance TCP connections", "Run faster", "Work without servers"], "answer": 0, "why": "Layer 7 understands HTTP, so it can route by path, host or header. Layer 4 sees only addresses and ports." },
+    { "q": "Health checks are off and one server crashes with round robin. What happens?", "choices": ["Nothing; the balancer notices anyway", "About one in N requests keeps going to the dead server and fails", "All requests fail", "The server restarts"], "answer": 1, "why": "Round robin keeps dealing the dead server its turn, so its share of requests fail until it is removed." },
+    { "q": "How do you stop the load balancer being a single point of failure?", "choices": ["Make it faster", "Run redundant balancers in different failure domains", "Remove health checks", "Use only one server"], "answer": 1, "why": "Two or more balancers with failover or active-active routing mean one can fail without taking the service offline." }
+  ],
+  "related": { "concepts": ["load balancer", "least connections", "L4 vs L7"] },
+  "references": [
+    { "title": "Eisenbud et al., Maglev (NSDI 2016)", "url": "https://research.google/pubs/maglev-a-fast-and-reliable-software-network-load-balancer/", "note": "a large-scale software balancer", "checked": "2026-11-29" },
+    { "title": "NGINX documentation: HTTP load balancing", "url": "https://docs.nginx.com/nginx/admin-guide/load-balancer/http-load-balancer/", "note": "algorithms and health checks in practice", "checked": "2026-11-29" },
+    { "title": "Mitzenmacher: The power of two choices in randomized load balancing", "url": "https://www.eecs.harvard.edu/~michaelm/postscripts/tpds2001.pdf", "note": "why sampling two servers works so well", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

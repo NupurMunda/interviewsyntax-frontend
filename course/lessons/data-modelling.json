@@ -1,0 +1,98 @@
+{
+  "slug": "data-modelling",
+  "title": "Data modelling and denormalisation",
+  "module": "databases",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-29",
+  "summary": "Normalise to keep data correct, denormalise to keep reads fast, and know which one your workload needs.",
+  "prerequisites": ["sql-vs-nosql", "indexing"],
+  "objectives": [
+    "Explain normalisation and the anomalies it prevents.",
+    "Explain denormalisation and the read-side benefit and write-side cost.",
+    "Model one-to-many and many-to-many relationships in relational and document stores.",
+    "Design a data model from the access patterns, and decide what to precompute."
+  ],
+  "problem": [
+    { "type": "p", "text": "A data model decides where each fact is stored. Store a fact in exactly one place and it is easy to keep correct, but reading it may need joins across many tables. Copy it to several places and reads become fast, but every copy must be updated together, or they drift apart." },
+    { "type": "p", "text": "Neither is right everywhere. Good designs start normalised, measure, and denormalise only the specific reads that need it." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 210, "alt": "A normalised model stores customers and orders in separate tables joined by customer id. A denormalised model copies the customer name into each order row so one read returns everything.", "caption": "One fact, one place, joined at read time. Or copied, read in one step.",
+      "nodes": [
+        { "id": "c", "label": "customers", "sub": "id, name, email", "x": 10, "y": 20, "w": 170, "h": 54 },
+        { "id": "o", "label": "orders", "sub": "id, customer_id, total", "x": 10, "y": 120, "w": 190, "h": 54 },
+        { "id": "d", "label": "orders (denormalised)", "sub": "id, customer_name, total", "x": 360, "y": 70, "w": 250, "h": 54, "kind": "accent" }
+      ],
+      "edges": [ { "from": "o", "to": "c", "label": "customer_id" } ] },
+    { "type": "h", "text": "Normalisation" },
+    { "type": "p", "text": "Split data so each fact lives once, linked by keys. This prevents **update anomalies** (change a customer's name in one row and forget another), **insert anomalies** and **delete anomalies**, saves space and keeps integrity enforceable with constraints. Reads that need related data use joins. For transactional systems, this is the right starting point." },
+    { "type": "h", "text": "Denormalisation" },
+    { "type": "p", "text": "Deliberately duplicate data to avoid joins or to precompute answers: copy the author's name into each post, store a running `comment_count`, keep a materialised view of the timeline. Reads become a single lookup. Writes become heavier, and you need a strategy for keeping copies in sync: update them in the same transaction, update them asynchronously from events, or accept that they may briefly lag." },
+    { "type": "h", "text": "Relationships" },
+    { "type": "list", "items": [
+      "**One-to-many:** in a relational model, a foreign key on the 'many' side. In a document store, embed the children (comments inside a post) when they are read together and bounded in number, or reference them when they grow without limit.",
+      "**Many-to-many:** a join table (`student_course`) in relational. In documents, store arrays of ids on one or both sides, or a separate collection.",
+      "**Embed or reference?** Embed for data read together and owned by the parent. Reference for data shared across parents or that grows unboundedly."
+    ] },
+    { "type": "h", "text": "Design from the queries" },
+    { "type": "steps", "items": [
+      "List the main reads and writes with their frequencies and latency needs.",
+      "Draft a normalised model that answers them.",
+      "For each hot read that needs many joins, consider a denormalised copy or a precomputed value.",
+      "For each copy, decide how it stays in sync, and what staleness is acceptable.",
+      "In wide-column and key-value stores, you start from the queries and create one table per query shape, accepting duplication as the norm."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**A blog platform** with users, posts and comments. The most frequent read is the post page: the post, its author's name and avatar, and the number of comments." },
+    { "type": "steps", "items": [
+      "Normalised: three tables. The page needs a join of `posts` to `users`, and a `COUNT(*)` over `comments` for each post. That count is expensive on a popular post.",
+      "Denormalise the count: add `comment_count` to `posts`, and increment it in the same transaction that inserts a comment. A page read is now one row plus a join to users.",
+      "Denormalise the author's name and avatar into the post? It saves the join, but when a user changes their avatar every post would need updating. Since avatars change rarely and the join is cheap with an index, keep it normalised.",
+      "For the feed of posts by people you follow, precompute per-user timelines asynchronously, since that read is too hot for joins."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Normalised", "gain": "One source of truth and integrity enforced by constraints.", "cost": "Joins at read time, which can be slow at scale." },
+    { "choice": "Denormalised", "gain": "Fast reads with few or no joins.", "cost": "Duplicate data to keep in sync, and heavier writes." },
+    { "choice": "Embedding in documents", "gain": "One read returns the whole aggregate.", "cost": "Large or unbounded documents, and duplication when shared." },
+    { "choice": "Precomputed aggregates", "gain": "Instant counts and summaries.", "cost": "They can drift if updates fail, so they need repair jobs." }
+  ],
+  "failures": [
+    { "scenario": "Copies drift apart", "impact": "A name or price differs between places, and users see inconsistent data.", "mitigation": "Update copies in one transaction or from a single event stream, and run reconciliation jobs." },
+    { "scenario": "Premature denormalisation", "impact": "Complex write logic and bugs for a read that was never slow.", "mitigation": "Measure first, and denormalise only proven hot paths." },
+    { "scenario": "Unbounded embedded arrays", "impact": "A document grows without limit and exceeds size limits or slows every read.", "mitigation": "Reference or bucket unbounded children." },
+    { "scenario": "Counter races", "impact": "Concurrent increments lose updates, so counts are wrong.", "mitigation": "Use atomic increments and periodic recomputation." }
+  ],
+  "realWorld": [
+    { "tech": "Materialised views", "usage": "Databases such as PostgreSQL store the result of a query and refresh it, a managed form of denormalisation." },
+    { "tech": "Twitter timelines", "usage": "Precomputes home timelines by writing tweets into followers' timelines (fan-out on write) for fast reads." },
+    { "tech": "DynamoDB single-table design", "usage": "Models several entity types in one table around known access patterns, trading flexibility for speed." }
+  ],
+  "interview": {
+    "expect": [
+      "Design the schema for this system.",
+      "Where would you denormalise, and how would you keep copies consistent?",
+      "Would you embed or reference here?"
+    ],
+    "listenFor": [
+      "You derive the model from the queries.",
+      "You say what denormalised data costs on write and how you keep it in sync.",
+      "You reason about bounded and unbounded relationships."
+    ]
+  },
+  "quiz": [
+    { "q": "What is the main cost of denormalisation?", "choices": ["No indexes","Slower reads","Duplicated data that must be kept in sync","No transactions"], "answer": 2, "why": "Reads become simpler but every copy of a fact must be updated, or the copies drift apart." },
+    { "q": "When should comments be referenced instead of embedded in a post document?", "choices": ["When they grow without bound or are shared","When there are always exactly three","Never","When the post is short"], "answer": 0, "why": "Unbounded arrays make documents huge and slow, so large or independently queried children are better kept separately." },
+    { "q": "A popular post's comment count query is slow. What is a standard fix?", "choices": ["Disable indexes","Remove comments","Add more joins","Store a comment_count that is updated when comments are added"], "answer": 3, "why": "A maintained counter turns an expensive aggregate into a single-row read, at the cost of keeping it correct." },
+    { "q": "Which is a sound starting point for a transactional system?", "choices": ["Denormalise everything","A normalised model, then denormalise measured hot reads","One giant table","No keys"], "answer": 1, "why": "Normalised data is easiest to keep correct. Denormalising selectively, once you know the reads that matter, limits the cost." }
+  ],
+  "related": { "concepts": ["normalisation", "denormalisation", "schema design"] },
+  "references": [
+    { "title": "MongoDB: Data modeling introduction", "url": "https://www.mongodb.com/docs/manual/data-modeling/", "note": "embedding versus referencing", "checked": "2026-11-29" },
+    { "title": "AWS DynamoDB: Data modeling foundations", "url": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/data-modeling-foundations.html", "note": "modelling from access patterns", "checked": "2026-11-29" },
+    { "title": "PostgreSQL documentation: Materialized views", "url": "https://www.postgresql.org/docs/current/rules-materializedviews.html", "note": "precomputed query results", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

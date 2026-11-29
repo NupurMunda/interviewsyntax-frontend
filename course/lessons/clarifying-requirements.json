@@ -1,0 +1,98 @@
+{
+  "slug": "clarifying-requirements",
+  "title": "Clarifying requirements",
+  "module": "interview-framework",
+  "level": "core",
+  "minutes": 12,
+  "written": "2026-11-30",
+  "summary": "The questions to ask before designing: functional scope, scale, non-functional needs and constraints, and how to turn answers into design decisions.",
+  "prerequisites": ["interview-steps", "availability-and-nines"],
+  "objectives": [
+    "Separate functional from non-functional requirements.",
+    "Ask focused questions about users, scale, latency, consistency, availability and data.",
+    "State assumptions and non-goals explicitly.",
+    "Map each requirement to a design consequence."
+  ],
+  "problem": [
+    { "type": "p", "text": "'Design a chat app' could mean a two-person messenger for a school or a global service with billions of messages and end-to-end encryption. The designs are completely different. If you do not pin down the problem, you will either build the wrong thing or hedge so much that nothing is concrete." },
+    { "type": "p", "text": "Asking good questions is itself a skill the interviewer is grading, and it is the cheapest way to prune the design space." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 220, "alt": "Requirements split into functional (what the system does) and non-functional (how well: scale, latency, availability, consistency, durability, cost), each leading to design consequences.", "caption": "Functional says what. Non-functional says how well, and drives the architecture.",
+      "nodes": [
+        { "id": "f", "label": "Functional", "sub": "what it does", "x": 10, "y": 20, "w": 160, "kind": "accent" },
+        { "id": "n", "label": "Non-functional", "sub": "how well it does it", "x": 10, "y": 140, "w": 190, "kind": "accent" },
+        { "id": "s", "label": "Scope and API", "x": 330, "y": 20, "w": 160 },
+        { "id": "d", "label": "Architecture choices", "sub": "storage, caching, sharding", "x": 330, "y": 140, "w": 230 }
+      ],
+      "edges": [ { "from": "f", "to": "s" }, { "from": "n", "to": "d" } ] },
+    { "type": "h", "text": "Functional requirements" },
+    { "type": "p", "text": "What must the system do? List 3 to 5 **core** features and agree the scope: 'users can post short messages, follow others and see a feed' (not ads, not direct messages). Ask: who are the users and clients? What are the main actions? What can wait for later? Say the out-of-scope items out loud, so no one assumes them." },
+    { "type": "h", "text": "Non-functional requirements" },
+    { "type": "list", "items": [
+      "**Scale:** daily active users, requests per second, data size, growth. Read-heavy or write-heavy? Any spikes (events, launches)?",
+      "**Latency:** what is acceptable for each key action? (Feed in 200 ms, message delivery within a second.)",
+      "**Availability:** how much downtime is tolerable? Which parts must stay up?",
+      "**Consistency:** where is stale data acceptable and where is it not? (Balances: never. Like counts: yes.)",
+      "**Durability:** can any data be lost?",
+      "**Other constraints:** security and privacy, regulations, geography and regions, budget, existing systems to integrate with."
+    ] },
+    { "type": "h", "text": "Turn answers into consequences" },
+    { "type": "p", "text": "Every answer should change the design. Say it as you go: 'Since reads outnumber writes 100 to 1, I will make the read path cache-heavy.' 'Since payments must not be lost or duplicated, I will use a relational store with transactions and idempotency keys.' 'Since users are global and feed latency matters, I will add a CDN and regional replicas.' This shows reasoning and justifies later choices." },
+    { "type": "h", "text": "Make assumptions explicit" },
+    { "type": "p", "text": "If the interviewer says 'you decide', pick sensible numbers, **state them**, and proceed: 'I will assume 50 million daily users, each posting once and reading 50 posts a day. Tell me if that is off.' Wrong assumptions are easy to correct. Silent ones are fatal." }
+  ],
+  "example": [
+    { "type": "p", "text": "**'Design a chat application'**: the clarifying dialogue." },
+    { "type": "steps", "items": [
+      "'One-to-one messages, group chats or both?' *Both, groups up to 500.* 'Media attachments?' *Images, yes. Video, no.* 'Read receipts and online presence?' *Read receipts yes, presence optional.* 'Message history and search?' *History yes, search later.*",
+      "'How many users?' *20 million daily active, averaging 40 messages each.* That is 800 million messages a day, about 9,300 per second on average, and perhaps 30,000 at peak.",
+      "'Latency?' *Delivery under a second when both are online.* 'Offline users?' *They receive messages on return, and push notifications.*",
+      "'Consistency and ordering?' *Messages in a conversation must appear in order, and never be lost. Presence may be approximate.*",
+      "'Platforms?' *Mobile and web.* 'Encryption?' *Transport encryption; end-to-end is out of scope.*",
+      "Consequences: persistent connections for delivery, per-conversation ordering (partition by conversation id), durable storage with replication, a push path for offline users, and eventual consistency acceptable for presence."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Asking many questions", "gain": "A precise problem and fewer wrong turns.", "cost": "Takes time, and can look like stalling if there are too many." },
+    { "choice": "Assuming quickly", "gain": "Saves time and shows initiative.", "cost": "A wrong assumption can invalidate the design, so state it for correction." },
+    { "choice": "A wide scope", "gain": "A fuller product.", "cost": "Not enough time to go deep, so cut scope early." },
+    { "choice": "A narrow scope", "gain": "Depth on the core.", "cost": "The interviewer may expect certain features, so confirm." }
+  ],
+  "failures": [
+    { "scenario": "Skipping non-functional requirements", "impact": "The design ignores scale or consistency, and gets overturned by the first follow-up.", "mitigation": "Always ask about scale, latency, availability and consistency." },
+    { "scenario": "Gold-plating the scope", "impact": "You attempt every feature and none are designed properly.", "mitigation": "Agree 3 to 5 core features and defer the rest." },
+    { "scenario": "Unstated assumptions", "impact": "The interviewer disagrees with a number you never said out loud.", "mitigation": "Write assumptions on the board and invite correction." },
+    { "scenario": "Questions that do not affect the design", "impact": "Wasted time.", "mitigation": "Ask only what changes a decision, and say how." }
+  ],
+  "realWorld": [
+    { "tech": "Product requirement documents", "usage": "Define the goals, users and acceptance criteria before engineering begins." },
+    { "tech": "Non-functional requirements and SLOs", "usage": "Turn latency and availability needs into measurable targets." },
+    { "tech": "Design doc 'goals and non-goals' sections", "usage": "The standard place to record scope and exclusions." }
+  ],
+  "interview": {
+    "expect": [
+      "Here is a one-line problem. Go ahead.",
+      "What would you want to know before designing this?",
+      "How would the design change if scale grew by 100 times?"
+    ],
+    "listenFor": [
+      "Questions about scale, latency, consistency and availability, not only features.",
+      "Explicit assumptions and non-goals.",
+      "Requirements linked to later design choices."
+    ]
+  },
+  "quiz": [
+    { "q": "Which is a non-functional requirement?", "choices": ["Feed loads in under 200 ms for 99% of requests","Users can follow each other","Users can post images","There is a settings page"], "answer": 0, "why": "Non-functional requirements describe qualities such as latency and availability, not features." },
+    { "q": "The interviewer says 'assume whatever scale you like'. What do you do?", "choices": ["Refuse to continue","Assume infinite scale","Skip estimation","Choose reasonable numbers and state them aloud"], "answer": 3, "why": "Stating assumptions lets you proceed and lets the interviewer correct you if they differ." },
+    { "q": "Why ask about the read to write ratio?", "choices": ["Out of curiosity","It determines whether to optimise the read path with caching and replicas","It sets the colour scheme","It decides the programming language"], "answer": 1, "why": "A read-heavy system benefits from caches and replicas, while write-heavy systems need partitioning and queues." },
+    { "q": "What is the purpose of naming out-of-scope features?", "choices": ["To look lazy","To avoid questions","To focus the time on core features and avoid mismatched expectations","To shorten the interview"], "answer": 2, "why": "Explicit non-goals keep the design manageable and show judgement about priorities." }
+  ],
+  "related": { "concepts": ["requirements", "non-functional requirements"] },
+  "references": [
+    { "title": "Google SRE Book: Service level objectives", "url": "https://sre.google/sre-book/service-level-objectives/", "note": "turning needs into measurable targets", "checked": "2026-11-30" },
+    { "title": "AWS Well-Architected Framework: Reliability pillar, foundations", "url": "https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/foundations.html", "note": "requirements for reliable systems", "checked": "2026-11-30" },
+    { "title": "ISO/IEC 25010 quality model (overview)", "url": "https://iso25000.com/index.php/en/iso-25000-standards/iso-25010", "note": "a taxonomy of quality attributes", "checked": "2026-11-30" }
+  ],
+  "video": null
+}

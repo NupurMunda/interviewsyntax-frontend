@@ -1,0 +1,98 @@
+{
+  "slug": "queues-vs-logs",
+  "title": "Message queues and logs",
+  "module": "messaging",
+  "level": "core",
+  "minutes": 20,
+  "written": "2026-11-29",
+  "summary": "Decoupling producers from consumers with a buffer in between, and the difference between a queue that deletes messages and a log that keeps them.",
+  "prerequisites": ["partial-failure", "sharding-and-partitioning"],
+  "objectives": [
+    "Explain what a message queue does for decoupling, smoothing and reliability.",
+    "Describe visibility timeouts, acknowledgements and dead-letter queues.",
+    "Contrast a traditional queue with a partitioned log (Kafka style): retention, consumer offsets, replay and ordering.",
+    "Choose between them and size consumers from rate and processing time."
+  ],
+  "problem": [
+    { "type": "p", "text": "When service A calls service B directly, A must wait for B, A fails if B is down, and a burst at A becomes a burst at B. Putting a **durable buffer** between them fixes all three: A writes a message and moves on, B reads at its own pace, and B being down only delays work rather than failing it." },
+    { "type": "p", "text": "There are two main shapes of buffer. A **queue** hands each message to one consumer and removes it once processed. A **log** appends messages in order and **keeps** them, so many readers can read independently and re-read." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 230, "alt": "In a queue, producers add messages and competing consumers each take a message, which is then removed. In a partitioned log, producers append to partitions and each consumer group tracks its own offset, so several groups can read the same messages.", "caption": "A queue deletes on consume. A log retains, and each reader keeps its own position.",
+      "nodes": [
+        { "id": "p", "label": "Producers", "x": 10, "y": 85, "w": 100 },
+        { "id": "q", "label": "Queue", "sub": "message deleted after ack", "x": 180, "y": 20, "w": 180, "h": 54, "kind": "accent" },
+        { "id": "l", "label": "Log", "sub": "kept, offsets per reader", "x": 180, "y": 150, "w": 180, "h": 54, "kind": "accent" },
+        { "id": "c1", "label": "Workers", "sub": "compete", "x": 470, "y": 20, "w": 150 },
+        { "id": "c2", "label": "Groups", "sub": "each has an offset", "x": 470, "y": 150, "w": 150 }
+      ],
+      "edges": [ { "from": "p", "to": "q" }, { "from": "p", "to": "l" }, { "from": "q", "to": "c1" }, { "from": "l", "to": "c2" } ] },
+    { "type": "h", "text": "Queues" },
+    { "type": "p", "text": "Producers enqueue. Consumers receive a message, process it, and **acknowledge** (ack). Until it is acked, the broker keeps it. If a consumer takes a message and dies, the broker hides it only for a **visibility timeout** and then makes it available again, so another consumer retries it. A message that keeps failing is moved to a **dead-letter queue** for inspection instead of blocking everything." },
+    { "type": "p", "text": "Use for **work distribution**: each task is done once by one of many workers. More workers means more throughput. Ordering is usually weak or per-group." },
+    { "type": "h", "text": "Logs" },
+    { "type": "p", "text": "A topic is split into **partitions**, each an append-only ordered sequence. A message's position is its **offset**. Consumers in a **consumer group** share the partitions (each partition is read by one member of the group), and the group records its offset. Messages stay for a **retention period** (or forever) whatever consumers do. So:" },
+    { "type": "list", "items": [
+      "**Many independent readers:** analytics, search indexing and notifications can each read the same stream.",
+      "**Replay:** reset an offset to reprocess history after a bug or to build a new view.",
+      "**Ordering** is guaranteed **within a partition**. Messages with the same key (a user id) go to the same partition, so one user's events stay in order. There is no global order.",
+      "**Parallelism** is limited by the number of partitions: a group cannot use more consumers than partitions."
+    ] },
+    { "type": "p", "text": "Run the simulation. With one slow consumer the backlog grows. Add consumers, and try crashing one to see its message reappear after the visibility timeout." },
+    { "type": "scene", "ref": "queue" },
+    { "type": "h", "text": "Sizing consumers" },
+    { "type": "p", "text": "Needed consumers ≈ `arrival rate × processing time`. With 200 messages a second and 100 ms of work each, you need about `200 × 0.1 = 20` consumers busy, so run about 30 for headroom. For a log, you need at least that many partitions." }
+  ],
+  "example": [
+    { "type": "p", "text": "**Thumbnail generation** after photo upload, and **an activity stream** that several teams consume." },
+    { "type": "steps", "items": [
+      "On upload, the API stores the photo and enqueues `{photoId}` onto a **queue**, then returns immediately. The user does not wait for thumbnails.",
+      "A pool of workers pulls tasks. A worker crashes mid-task, and after the visibility timeout the task reappears and another worker finishes it. After 5 failed attempts it goes to the dead-letter queue and an alert fires.",
+      "Separately, user actions (`liked`, `followed`) are appended to a **log** partitioned by user id. Search indexing, recommendations and analytics are three consumer groups, each with its own offset.",
+      "A bug in the recommendation job is fixed, and its group's offset is reset to yesterday to reprocess. Other groups are unaffected, which a queue could not offer.",
+      "Peak: 20,000 events per second with 5 KB each is 100 MB/s, so the log needs enough partitions and brokers for that throughput."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Queue", "gain": "Simple work distribution with per-message acks and easy scaling of workers.", "cost": "Messages are gone after processing, so no replay and weak ordering." },
+    { "choice": "Log", "gain": "Replay, multiple independent consumers and ordering per key.", "cost": "Parallelism limited by partitions, and consumers must manage offsets and idempotency." },
+    { "choice": "Asynchronous processing", "gain": "Smooths bursts and isolates failures.", "cost": "The result is not available immediately, so the user interface and error handling get more complex." },
+    { "choice": "Long retention", "gain": "Replay and recovery options.", "cost": "Storage cost." }
+  ],
+  "failures": [
+    { "scenario": "Poison message", "impact": "One malformed message fails over and over, blocking a partition or wasting retries.", "mitigation": "Limit retries, move to a dead-letter queue, and keep consumers resilient to bad input." },
+    { "scenario": "Backlog growth", "impact": "Consumers cannot keep up, so latency grows and storage fills.", "mitigation": "Monitor lag, scale consumers, apply backpressure and shed non-critical work." },
+    { "scenario": "Duplicate delivery", "impact": "A message is processed twice after a timeout or rebalance.", "mitigation": "Make consumers idempotent, as the next lesson explains." },
+    { "scenario": "Hot partition", "impact": "One key produces most messages, so one consumer is overloaded.", "mitigation": "Choose a better key, or split hot keys." }
+  ],
+  "realWorld": [
+    { "tech": "Amazon SQS, RabbitMQ", "usage": "Queues with acknowledgements, visibility timeouts and dead-letter queues." },
+    { "tech": "Apache Kafka, Amazon Kinesis, Redpanda", "usage": "Partitioned logs with retention, consumer groups and replay." },
+    { "tech": "Google Pub/Sub", "usage": "Managed messaging with subscriptions, acks and optional replay." }
+  ],
+  "interview": {
+    "expect": [
+      "When would you use a queue and when a log like Kafka?",
+      "How do you handle a consumer crashing mid-message?",
+      "How many consumers and partitions do you need?"
+    ],
+    "listenFor": [
+      "You explain ack, visibility timeout and dead-letter handling.",
+      "You say ordering is per partition and choose a key for it.",
+      "You size from rate and processing time."
+    ]
+  },
+  "quiz": [
+    { "q": "What happens when a consumer takes a message from a queue and crashes before acknowledging?", "choices": ["The message is lost","The queue stops","After the visibility timeout the message becomes available again","The producer is told"], "answer": 2, "why": "The broker keeps unacknowledged messages, and after the timeout redelivers them to another consumer." },
+    { "q": "Which feature is a log's main advantage over a queue?", "choices": ["Messages can be re-read and read by many independent consumers","Lower storage","No ordering","No partitions"], "answer": 0, "why": "Retaining messages with per-reader offsets allows replay and several groups reading the same data." },
+    { "q": "200 messages per second, each taking 50 ms to process. About how many consumers are busy at steady state?", "choices": ["2","200","50","10"], "answer": 3, "why": "200 × 0.05 = 10 consumers' worth of work, so run more than that for headroom." },
+    { "q": "In a log with 6 partitions, what is the most consumers in one group that can be doing useful work?", "choices": ["1","6","12","Unlimited"], "answer": 1, "why": "Each partition is read by one member of a group, so extra consumers beyond the partition count sit idle." }
+  ],
+  "related": { "concepts": ["message queue", "Kafka", "consumer group"] },
+  "references": [
+    { "title": "Apache Kafka documentation: Design (persistence, consumers and replication)", "url": "https://kafka.apache.org/documentation/#design", "note": "why logs matter", "checked": "2026-11-29" },
+    { "title": "Apache Kafka documentation: Introduction", "url": "https://kafka.apache.org/documentation/#introduction", "note": "topics, partitions and consumer groups", "checked": "2026-11-29" },
+    { "title": "Amazon SQS: Visibility timeout", "url": "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-visibility-timeout.html", "note": "redelivery after a missed ack", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

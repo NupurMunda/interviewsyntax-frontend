@@ -1,0 +1,110 @@
+{
+  "slug": "transactions-and-isolation",
+  "title": "Transactions and isolation levels",
+  "module": "databases",
+  "level": "core",
+  "minutes": 20,
+  "written": "2026-11-29",
+  "summary": "ACID, the anomalies that appear when transactions overlap, and how isolation levels, locks and MVCC trade correctness for speed.",
+  "prerequisites": ["sql-vs-nosql", "indexing"],
+  "objectives": [
+    "Define atomicity, consistency, isolation and durability.",
+    "Describe dirty reads, non-repeatable reads, phantoms, lost updates and write skew.",
+    "Map isolation levels to the anomalies they prevent.",
+    "Explain locking and MVCC, and choose between optimistic and pessimistic concurrency."
+  ],
+  "problem": [
+    { "type": "p", "text": "Moving money means two updates: subtract from one account and add to another. If the system crashes between them, money vanishes. And if two people do this at the same moment, their steps can interleave and give wrong totals. A **transaction** groups operations so they behave as one unit, even with failures and concurrency." },
+    { "type": "p", "text": "Full protection against interleaving is expensive. Databases therefore offer **isolation levels**, which allow some anomalies in exchange for more concurrency. You need to know which anomalies your level allows." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 190, "alt": "Two transactions both read a balance of 100, both add 10, and both write 110, so one update is lost. Locking or a conditional update prevents the lost update.", "caption": "A lost update: both read 100, both write 110. The correct result is 120.",
+      "nodes": [
+        { "id": "t1", "label": "Transaction A", "sub": "read 100, write 110", "x": 10, "y": 20, "w": 190, "h": 54 },
+        { "id": "t2", "label": "Transaction B", "sub": "read 100, write 110", "x": 10, "y": 110, "w": 190, "h": 54 },
+        { "id": "row", "label": "Balance row", "sub": "ends at 110, not 120", "x": 380, "y": 65, "w": 200, "h": 54, "kind": "bad" }
+      ],
+      "edges": [ { "from": "t1", "to": "row" }, { "from": "t2", "to": "row" } ] },
+    { "type": "h", "text": "ACID" },
+    { "type": "list", "items": [
+      "**Atomicity:** all of a transaction's changes happen, or none do. Implemented with a write-ahead log and rollback.",
+      "**Consistency:** the transaction moves the database from one valid state to another, respecting constraints. (The application also has to define what valid means.)",
+      "**Isolation:** concurrent transactions do not see each other's partial work.",
+      "**Durability:** once committed, changes survive crashes, by writing the log to disk before acknowledging."
+    ] },
+    { "type": "h", "text": "Anomalies" },
+    { "type": "list", "items": [
+      "**Dirty read:** reading another transaction's uncommitted change, which may be rolled back.",
+      "**Non-repeatable read:** reading the same row twice and getting different values, because another transaction committed in between.",
+      "**Phantom:** running the same query twice and getting different **sets** of rows, because rows were inserted or deleted.",
+      "**Lost update:** two read-modify-write cycles overwrite each other (the diagram).",
+      "**Write skew:** two transactions each read overlapping data, make decisions based on it, and write to different rows, so together they break a rule that each alone respected. Example: two doctors each go off call after checking that another is on call, leaving no one on call."
+    ] },
+    { "type": "h", "text": "Isolation levels (standard SQL names)" },
+    { "type": "list", "items": [
+      "**Read uncommitted:** allows dirty reads. Rarely used.",
+      "**Read committed:** no dirty reads, but non-repeatable reads and phantoms are possible. The default in PostgreSQL and many others.",
+      "**Repeatable read:** a stable snapshot of rows already read. In some engines (PostgreSQL's snapshot isolation) it also prevents phantoms, but write skew is still possible. MySQL InnoDB defaults to this level.",
+      "**Serializable:** the result is as if transactions ran one at a time. It prevents all of the above, at a cost in concurrency or aborts."
+    ] },
+    { "type": "p", "text": "Names and exact guarantees differ between databases, so read your engine's documentation instead of assuming." },
+    { "type": "h", "text": "How it is implemented" },
+    { "type": "list", "items": [
+      "**Locks (pessimistic):** take read or write locks and hold them to commit (two-phase locking). Correct, but readers and writers block each other, and deadlocks are possible and detected and broken by aborting one.",
+      "**MVCC (multi-version concurrency control):** keep several versions of each row. Readers see a snapshot and do not block writers. Widely used (PostgreSQL, MySQL InnoDB, Oracle).",
+      "**Optimistic concurrency:** do not lock. Record a version, and at commit time check that nothing changed (`UPDATE ... WHERE version = 7`). If it did, retry. Great when conflicts are rare."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**Preventing a lost update on an inventory count**, with two buyers of the last item." },
+    { "type": "steps", "items": [
+      "Naive: read stock (1), compute 0, write 0. Both buyers read 1, both write 0, both orders succeed, and one item is sold twice.",
+      "**Atomic update:** `UPDATE stock SET qty = qty - 1 WHERE id = 7 AND qty > 0`. The database applies it atomically, and the second buyer's update affects 0 rows, so they see 'sold out'.",
+      "**Optimistic version:** read with version 12, then `UPDATE ... SET qty = 0, version = 13 WHERE id = 7 AND version = 12`. The second writer finds 0 rows updated and retries.",
+      "**Pessimistic:** `SELECT ... FOR UPDATE` locks the row, so the second buyer waits.",
+      "Prefer the atomic single statement when possible, since it is simplest and fastest."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Serializable isolation", "gain": "Simplest reasoning: no anomalies.", "cost": "Lower concurrency, or more aborted transactions to retry." },
+    { "choice": "Read committed", "gain": "High concurrency and low overhead.", "cost": "Anomalies such as non-repeatable reads and lost updates are possible." },
+    { "choice": "Pessimistic locking", "gain": "Conflicts are prevented up front.", "cost": "Blocking, deadlocks and lock contention." },
+    { "choice": "Optimistic concurrency", "gain": "No locks held, and good when conflicts are rare.", "cost": "Wasted work and retries under high contention." }
+  ],
+  "failures": [
+    { "scenario": "Lost update", "impact": "Concurrent read-modify-write cycles silently overwrite each other.", "mitigation": "Use atomic updates, row locks or version checks." },
+    { "scenario": "Write skew", "impact": "A business rule across rows is broken although each transaction looked safe.", "mitigation": "Use serializable isolation, explicit locks on the checked rows, or constraints." },
+    { "scenario": "Deadlock", "impact": "Two transactions wait on each other's locks, so one is aborted.", "mitigation": "Access rows in a consistent order, keep transactions short and retry on deadlock errors." },
+    { "scenario": "Long-running transaction", "impact": "It holds locks or old row versions, blocking others and bloating storage.", "mitigation": "Keep transactions short, and move slow work outside them." }
+  ],
+  "realWorld": [
+    { "tech": "PostgreSQL SSI", "usage": "Serializable Snapshot Isolation detects dangerous patterns and aborts one transaction, so serializable is usable with MVCC." },
+    { "tech": "MySQL InnoDB", "usage": "MVCC with row locks, and repeatable read as the default level." },
+    { "tech": "Google Spanner", "usage": "Offers externally consistent distributed transactions across regions." }
+  ],
+  "interview": {
+    "expect": [
+      "What does ACID mean?",
+      "What isolation level would you use and what anomalies does it allow?",
+      "How do you stop two users buying the last item?"
+    ],
+    "listenFor": [
+      "You name specific anomalies, not just 'concurrency issues'.",
+      "You choose among atomic updates, optimistic and pessimistic concurrency with reasons.",
+      "You know that isolation level names vary between databases."
+    ]
+  },
+  "quiz": [
+    { "q": "Two transactions read a balance of 100, each add 10 and write 110. Which anomaly is this?", "choices": ["Dirty read", "Lost update", "Phantom", "Deadlock"], "answer": 1, "why": "One of the two additions is overwritten, so the final value is 110 instead of 120." },
+    { "q": "What does MVCC let readers do?", "choices": ["Read a consistent snapshot without blocking writers", "Skip the log", "Avoid indexes", "Write without commit"], "answer": 0, "why": "Keeping multiple row versions means readers see a snapshot while writers create new versions." },
+    { "q": "Which statement best avoids a lost update on a counter?", "choices": ["SELECT, add in code, UPDATE", "UPDATE t SET n = n + 1 WHERE id = 1", "Two separate connections", "Disable transactions"], "answer": 1, "why": "A single atomic update lets the database do the read and write under its own concurrency control." },
+    { "q": "Two doctors each check that another is on call and both go off call. What is this?", "choices": ["Dirty read", "Write skew", "Durability failure", "Deadlock"], "answer": 1, "why": "Each decision was valid on its own snapshot, but together they violated the rule. Only serializable isolation or explicit locking prevents it." }
+  ],
+  "related": { "concepts": ["ACID", "isolation levels", "MVCC", "write skew"] },
+  "references": [
+    { "title": "PostgreSQL documentation: Transaction isolation", "url": "https://www.postgresql.org/docs/current/transaction-iso.html", "note": "what each level does in practice", "checked": "2026-11-29" },
+    { "title": "Berenson et al., A critique of ANSI SQL isolation levels", "url": "https://www.microsoft.com/en-us/research/publication/a-critique-of-ansi-sql-isolation-levels/", "note": "why the standard names are ambiguous", "checked": "2026-11-29" },
+    { "title": "Jepsen: Consistency models", "url": "https://jepsen.io/consistency", "note": "a map of isolation and consistency models", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

@@ -1,0 +1,109 @@
+{
+  "slug": "walkthrough-notifications",
+  "title": "Walkthrough: a notification service",
+  "module": "walkthroughs",
+  "level": "core",
+  "minutes": 20,
+  "written": "2026-11-30",
+  "summary": "Designing a multi-channel notification platform: ingestion, preferences, templating, queues per channel, retries, deduplication and rate control.",
+  "prerequisites": ["interview-steps", "queues-vs-logs", "retries-and-backoff", "idempotency", "backpressure"],
+  "objectives": [
+    "Decompose a notification platform into ingestion, preference checks, rendering and channel delivery.",
+    "Use queues to isolate channels, absorb bursts and prioritise.",
+    "Make delivery reliable with retries, idempotency and dead letter handling.",
+    "Respect user preferences, quiet hours and provider limits."
+  ],
+  "problem": [
+    { "type": "p", "text": "Design a service that other teams call to notify users by push, email, SMS and in-app messages: order updates, security alerts, marketing campaigns. Tens of millions of notifications a day, with spikes from campaigns, and strict expectations: a password-reset code must arrive within seconds, and no one should get the same message twice or be spammed." },
+    { "type": "p", "text": "External providers (email, SMS, push gateways) are slow, rate limited and unreliable, so the design is mostly about **decoupling and controlled delivery**." }
+  ],
+  "mechanics": [
+    { "type": "h", "text": "1. Requirements and estimates" },
+    { "type": "list", "items": [
+      "**Functional:** send to a user or a segment, by channel, from templates; user preferences and opt-outs; scheduling; delivery status.",
+      "**Non-functional:** transactional messages (codes, security) within seconds, marketing may lag; at-least-once delivery with deduplication; no single provider outage stops everything; auditability.",
+      "**Scale (assumed):** 50 million notifications a day, 600 per second on average, with campaign bursts of 50,000 per second for several minutes."
+    ] },
+    { "type": "h", "text": "2. Pipeline" },
+    { "type": "diagram", "width": 640, "height": 250, "alt": "Callers send requests to the notification API, which validates and writes to an ingest queue. A processor checks preferences and dedupe, renders templates, and routes to separate queues for push, email and SMS. Channel workers call external providers and record status.", "caption": "Ingest, process, then isolate each channel behind its own queue.",
+      "nodes": [
+        { "id": "c", "label": "Callers", "x": 10, "y": 100, "w": 90 },
+        { "id": "a", "label": "Notification API", "x": 130, "y": 100, "w": 130 },
+        { "id": "p", "label": "Processor", "sub": "prefs, dedupe, render", "x": 300, "y": 100, "w": 150, "h": 54, "kind": "accent" },
+        { "id": "q1", "label": "Push queue", "x": 500, "y": 10, "w": 120 },
+        { "id": "q2", "label": "Email queue", "x": 500, "y": 100, "w": 120 },
+        { "id": "q3", "label": "SMS queue", "x": 500, "y": 190, "w": 120 }
+      ],
+      "edges": [ { "from": "c", "to": "a" }, { "from": "a", "to": "p", "label": "ingest queue" }, { "from": "p", "to": "q1" }, { "from": "p", "to": "q2" }, { "from": "p", "to": "q3" } ] },
+    { "type": "steps", "items": [
+      "**Ingest:** the API validates the request, assigns an id, stores it and enqueues it, then returns quickly. Callers supply an **idempotency key**, so a retried call does not send twice.",
+      "**Process:** look up the user's channel preferences, opt-outs and quiet hours. Deduplicate (same key, or the same user and template within a window). Render the template for the user's language.",
+      "**Route:** put one delivery task per channel on its **own queue**, with separate **priority lanes** so security codes never wait behind a marketing blast.",
+      "**Deliver:** channel workers call the provider (APNs and FCM for push, an email service, an SMS aggregator), respecting provider **rate limits**, and record the result.",
+      "**Track:** store status (queued, sent, delivered, failed) and handle provider callbacks and bounces, updating suppression lists."
+    ] },
+    { "type": "h", "text": "3. Reliability" },
+    { "type": "list", "items": [
+      "**Retries with exponential backoff and jitter** for transient provider errors. Do not retry permanent failures (invalid address).",
+      "**Dead letter queue** for tasks that exhaust retries, with alerts and a replay tool.",
+      "**Idempotent delivery:** record a send attempt per task id before calling the provider where possible, and treat the provider's message id as proof. Exactly-once is not achievable against an external provider, so aim for at-least-once with dedupe and accept a rare duplicate over a lost code.",
+      "**Provider failover:** for email and SMS, keep a second provider and switch when error rates rise (circuit breaker)."
+    ] },
+    { "type": "h", "text": "4. Bursts and fairness" },
+    { "type": "p", "text": "A campaign to 10 million users creates a huge backlog. **Queues absorb it**, and workers drain at the rate the providers allow. Marketing traffic runs at low priority and is throttled so it never delays transactional messages. Per-user limits cap how many marketing messages one person gets per day. Scheduled sends are held in a delay queue or scheduler and released at the right time, spread out to avoid a thundering herd." },
+    { "type": "h", "text": "5. Data" },
+    { "type": "p", "text": "Preferences (a small, read-heavy table keyed by user, cached), templates (versioned), notification records (write-heavy, partitioned by user and time, with a retention period), and suppression lists (hard bounces and opt-outs, which must always be checked before sending)." }
+  ],
+  "example": [
+    { "type": "p", "text": "**A password reset code during a marketing blast.**" },
+    { "type": "steps", "items": [
+      "At 10:00 marketing enqueues 8 million promotional emails. The email queue's low-priority lane fills, and workers send at 2,000 per second, the limit their provider allows.",
+      "At 10:05 Priya requests a reset code. The caller sends `POST /notify` with type `security`, her user id and idempotency key `reset-7781`.",
+      "The processor sees her preferences allow SMS for security messages, renders the template, and puts the task on the SMS **high-priority** queue. It is not behind the email backlog, and it never touches that queue.",
+      "The SMS worker calls the provider and gets a timeout. It retries after 1 second with jitter, and the second attempt succeeds. The code arrives in about 4 seconds.",
+      "Priya taps the button twice, and the second request carries the same idempotency key, so it is dropped as a duplicate. The status record shows `delivered`."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Separate queue per channel and priority", "gain": "Isolation and independent scaling.", "cost": "More infrastructure to run and monitor." },
+    { "choice": "At-least-once with dedupe", "gain": "No lost notifications.", "cost": "A rare duplicate is possible." },
+    { "choice": "Rendering at processing time", "gain": "Fresh personalisation and per-language output.", "cost": "More compute in the pipeline." },
+    { "choice": "Multiple providers", "gain": "Resilience to a provider outage.", "cost": "Cost, differing behaviour and more integration code." }
+  ],
+  "failures": [
+    { "scenario": "Provider outage or throttling", "impact": "Messages pile up or fail.", "mitigation": "Circuit breakers, failover provider, backoff and queue depth alerts." },
+    { "scenario": "Notification storms", "impact": "A bug in a caller loops and spams users.", "mitigation": "Per-user and per-caller rate limits, and dedupe windows." },
+    { "scenario": "Priority inversion", "impact": "A bulk campaign delays critical messages.", "mitigation": "Separate lanes and reserved worker capacity." },
+    { "scenario": "Ignoring preferences or opt-outs", "impact": "Legal and trust problems.", "mitigation": "Check preferences and suppression lists in the processor, not in callers." }
+  ],
+  "realWorld": [
+    { "tech": "Firebase Cloud Messaging and Apple Push Notification service", "usage": "Gateways for mobile push, with their own rate limits and token management." },
+    { "tech": "Amazon SES, SendGrid and Twilio", "usage": "Email and SMS providers with webhooks for delivery and bounces." },
+    { "tech": "SQS, Kafka and RabbitMQ", "usage": "Queues with delays, priorities and dead letter support." }
+  ],
+  "interview": {
+    "expect": [
+      "Design a notification service.",
+      "How do you keep a flood of marketing messages from delaying critical ones?",
+      "How do you avoid sending duplicates?"
+    ],
+    "listenFor": [
+      "A pipeline with queues isolating channels and priorities.",
+      "Idempotency keys, retries with backoff and a dead letter queue.",
+      "Preferences, opt-outs and provider rate limits."
+    ]
+  },
+  "quiz": [
+    { "q": "Why use separate priority queues?", "choices": ["To look organised","So urgent messages are not stuck behind bulk campaigns","To avoid providers","To save storage"], "answer": 1, "why": "Queues are first in, first out, so a mixed queue lets a large campaign delay a security code." },
+    { "q": "What prevents a retried API call from sending twice?", "choices": ["Faster networks","A bigger queue","An idempotency key recorded by the service","Encryption"], "answer": 2, "why": "The service recognises the key and returns the original result without sending again." },
+    { "q": "Why is exactly-once delivery impractical here?", "choices": ["The external provider may send but fail to reply, so you cannot know","Queues cannot store tasks","Users dislike it","Templates forbid it"], "answer": 0, "why": "After a timeout you cannot tell whether the provider acted, so you choose at-least-once with dedupe." },
+    { "q": "Where should opt-outs be enforced?", "choices": ["Only in callers","Nowhere","Only in the app","Centrally in the processor, before sending"], "answer": 3, "why": "Central enforcement guarantees that no caller can bypass a user's choice." }
+  ],
+  "related": { "concepts": ["notification service", "message queue"] },
+  "references": [
+    { "title": "Firebase Cloud Messaging documentation", "url": "https://firebase.google.com/docs/cloud-messaging", "note": "push delivery concepts", "checked": "2026-11-30" },
+    { "title": "Amazon Builders' Library: Timeouts, retries and backoff with jitter", "url": "https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/", "note": "safe retry behaviour", "checked": "2026-11-30" },
+    { "title": "Amazon SQS: Dead-letter queues", "url": "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html", "note": "handling repeatedly failing messages", "checked": "2026-11-30" }
+  ],
+  "video": null
+}

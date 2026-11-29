@@ -1,0 +1,109 @@
+{
+  "slug": "multi-region-and-dr",
+  "title": "Multi-region design and disaster recovery",
+  "module": "reliability",
+  "level": "advanced",
+  "minutes": 20,
+  "written": "2026-11-29",
+  "summary": "Surviving the loss of a data centre or region: active-passive and active-active, RTO and RPO, data replication and failover.",
+  "prerequisites": ["replication", "cap-and-pacelc", "graceful-degradation"],
+  "objectives": [
+    "Define RTO and RPO and use them to choose a recovery strategy.",
+    "Compare backup and restore, pilot light, warm standby and active-active.",
+    "Explain how data is replicated across regions and what that does to latency and consistency.",
+    "Plan failover and failback, and know why it must be practised."
+  ],
+  "problem": [
+    { "type": "p", "text": "A region can fail: a power or network event, a bad deployment, a cloud provider incident. Even with redundancy across zones, some failures take out the whole region. Whether that matters depends on the business, and recovery strategies range from cheap and slow to expensive and instant." },
+    { "type": "p", "text": "Multi-region also helps **latency**: users get a nearby region. But it makes data much harder, because the speed of light and the CAP trade-off now apply for real." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 230, "alt": "A global routing layer sends users to Region A, which is active. Region B holds a replica of the data and standby capacity. If Region A fails, routing shifts users to Region B.", "caption": "Route users to a healthy region and keep data replicated between them.",
+      "nodes": [
+        { "id": "g", "label": "Global routing", "sub": "DNS or anycast, health checks", "x": 200, "y": 10, "w": 240, "h": 54, "kind": "accent" },
+        { "id": "a", "label": "Region A", "sub": "active", "x": 10, "y": 130, "w": 170, "h": 64, "kind": "ok" },
+        { "id": "b", "label": "Region B", "sub": "standby or active", "x": 460, "y": 130, "w": 170, "h": 64 }
+      ],
+      "edges": [ { "from": "g", "to": "a" }, { "from": "g", "to": "b", "dashed": true }, { "from": "a", "to": "b", "label": "replicate data" } ] },
+    { "type": "h", "text": "RTO and RPO" },
+    { "type": "list", "items": [
+      "**RTO (recovery time objective):** how long the business can tolerate being down. Minutes? Hours?",
+      "**RPO (recovery point objective):** how much recent data it can afford to lose. Zero? Five minutes of writes?"
+    ] },
+    { "type": "p", "text": "These two numbers, agreed with the business, decide the design and the cost. 'No downtime and no data loss' is the most expensive answer." },
+    { "type": "h", "text": "Recovery strategies, cheapest to most robust" },
+    { "type": "list", "items": [
+      "**Backup and restore:** copy backups to another region. Recovery means rebuilding infrastructure and restoring data. RTO of hours, RPO of the backup interval. Cheapest.",
+      "**Pilot light:** keep the data replicated and a minimal core running in the second region. On disaster, scale it up. RTO of tens of minutes.",
+      "**Warm standby:** a smaller but complete copy of the system runs continuously in region B and is scaled up on failover. RTO of minutes.",
+      "**Active-active:** both regions serve live traffic. Loss of one region reduces capacity but needs no 'failover' step. RTO near zero. Most expensive and the hardest to build correctly."
+    ] },
+    { "type": "h", "text": "Data across regions" },
+    { "type": "list", "items": [
+      "**Asynchronous replication:** low write latency, but the RPO is greater than zero: the lag at the time of failure is lost.",
+      "**Synchronous replication or consensus across regions:** RPO of zero, but every write pays the cross-region round trip (tens to hundreds of ms).",
+      "**Active-active writes:** either partition data by owner (each user has a **home region** for writes, others read), or accept multi-leader conflicts and resolve them with CRDTs or last-write-wins, depending on the data."
+    ] },
+    { "type": "h", "text": "Failover and failback" },
+    { "type": "steps", "items": [
+      "**Detect:** health checks from several vantage points, to avoid reacting to a monitoring glitch.",
+      "**Decide:** automatic for clear failures, or human-approved for risky stateful moves, to avoid split-brain.",
+      "**Shift traffic:** global DNS or anycast changes, bounded by TTL and client caching.",
+      "**Promote data:** make the replica writable and fence the old primary.",
+      "**Failback:** return later in a controlled way, after resynchronising data. It is often harder than failover."
+    ] },
+    { "type": "callout", "tone": "warn", "text": "A disaster recovery plan that has never been exercised is a hope, not a plan. Rehearse failover regularly, including the awkward parts: secrets, DNS, capacity limits in the second region and data reconciliation." }
+  ],
+  "example": [
+    { "type": "p", "text": "**A payments product** requires an RTO of 15 minutes and an RPO of under 1 minute." },
+    { "type": "steps", "items": [
+      "Backup and restore (RTO of hours) fails the requirement outright. Pilot light is borderline. **Warm standby** fits.",
+      "The primary database replicates asynchronously to region B with typical lag of 1 to 2 seconds, which meets an RPO of 1 minute. Lag is monitored, and an alert fires above 20 seconds.",
+      "Region B runs the application at 30% capacity with autoscaling pre-authorised to reach full capacity. Capacity quotas have been reserved in advance, since a regional failure makes everyone scale up at once.",
+      "When region A fails, health checks from three locations confirm it. An engineer approves failover, which promotes the replica, fences the old primary and switches DNS (60 second TTL).",
+      "The quarterly game day measures the real recovery time (11 minutes) and finds that one service still pointed at a region A secret store, which is then fixed."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Active-active", "gain": "Near-zero downtime and low latency worldwide.", "cost": "High cost and complex data conflicts or home-region design." },
+    { "choice": "Warm standby", "gain": "Fast recovery at moderate cost.", "cost": "Paying for idle capacity, and failover must be exercised." },
+    { "choice": "Asynchronous cross-region replication", "gain": "Fast writes.", "cost": "Some data can be lost on failover (RPO > 0)." },
+    { "choice": "Synchronous cross-region replication", "gain": "No data loss.", "cost": "Higher write latency and lower availability if the link fails." }
+  ],
+  "failures": [
+    { "scenario": "Failover does not work", "impact": "Untested scripts, missing secrets or quotas make recovery take hours.", "mitigation": "Regular failover drills and automation." },
+    { "scenario": "Split-brain across regions", "impact": "Both regions accept writes after a link failure, and data diverges.", "mitigation": "Single writer per data item, fencing, and manual approval for promotion." },
+    { "scenario": "Capacity shortage in the standby region", "impact": "Everyone fails over at once and cannot get enough instances.", "mitigation": "Reserve capacity and keep the standby warm." },
+    { "scenario": "Correlated failure", "impact": "A bad deployment goes to all regions and takes them all down.", "mitigation": "Roll out region by region with health gates." }
+  ],
+  "realWorld": [
+    { "tech": "AWS Well-Architected: Disaster recovery strategies", "usage": "Defines backup and restore, pilot light, warm standby and multi-site active-active." },
+    { "tech": "Google Spanner and CockroachDB", "usage": "Replicate across regions with consensus, giving RPO of zero at the cost of cross-region latency." },
+    { "tech": "Amazon DynamoDB global tables", "usage": "Active-active multi-region replication with last-writer-wins conflict resolution." }
+  ],
+  "interview": {
+    "expect": [
+      "How would you survive the loss of a region?",
+      "What are your RTO and RPO, and how did you choose a strategy?",
+      "How do you handle writes in an active-active setup?"
+    ],
+    "listenFor": [
+      "You start from RTO and RPO and the business cost.",
+      "You say what asynchronous replication loses.",
+      "You discuss testing failover, and avoiding split-brain."
+    ]
+  },
+  "quiz": [
+    { "q": "What does RPO measure?", "choices": ["How long recovery takes", "How much recent data can be lost", "How many regions exist", "Network latency"], "answer": 1, "why": "Recovery point objective is the maximum acceptable data loss, measured in time of lost writes." },
+    { "q": "Which strategy has the shortest recovery time but the highest cost?", "choices": ["Backup and restore", "Pilot light", "Warm standby", "Active-active"], "answer": 3, "why": "With both regions serving traffic, losing one needs no recovery step, but you pay for full capacity and complex data handling." },
+    { "q": "Asynchronous replication to a second region implies what?", "choices": ["RPO of zero", "Some recent writes may be lost on failover", "Higher write latency", "No need for backups"], "answer": 1, "why": "Writes acknowledged locally but not yet replicated are lost if the region fails." },
+    { "q": "Why must failover be rehearsed?", "choices": ["Auditors require it", "Untested recovery steps often fail in unexpected ways under real conditions", "It is cheap", "It avoids replication"], "answer": 1, "why": "Missing secrets, capacity limits and stale scripts only show up when you try the process for real." }
+  ],
+  "related": { "concepts": ["RTO", "RPO", "disaster recovery", "multi-region"] },
+  "references": [
+    { "title": "AWS Whitepaper: Disaster recovery of workloads on AWS", "url": "https://docs.aws.amazon.com/whitepapers/latest/disaster-recovery-workloads-on-aws/disaster-recovery-workloads-on-aws.html", "note": "the four strategies and their trade-offs", "checked": "2026-11-29" },
+    { "title": "Google Cloud: Disaster recovery planning guide", "url": "https://cloud.google.com/architecture/dr-scenarios-planning-guide", "note": "RTO, RPO and scenario planning", "checked": "2026-11-29" },
+    { "title": "DeCandia et al., Dynamo (SOSP 2007)", "url": "https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf", "note": "availability across data centres by design", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

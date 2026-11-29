@@ -1,0 +1,112 @@
+{
+  "slug": "trade-off-vocabulary",
+  "title": "The vocabulary of trade-offs",
+  "module": "interview-framework",
+  "level": "core",
+  "minutes": 12,
+  "written": "2026-11-30",
+  "summary": "The recurring tensions in system design, a quick-reference of choices with their costs, and how to state a trade-off crisply.",
+  "prerequisites": ["interview-steps", "cap-and-pacelc", "caching"],
+  "objectives": [
+    "Name the recurring tensions: latency and throughput, consistency and availability, cost and performance, simplicity and flexibility.",
+    "State a trade-off in the form 'I choose X because Y, accepting Z'.",
+    "Recall, for common mechanisms, what each gains and what it costs.",
+    "Avoid absolute statements, and reason from requirements."
+  ],
+  "problem": [
+    { "type": "p", "text": "Every design decision gives something up. Interviewers listen for whether you **know** what you are giving up, because that is what separates understanding from recital. 'We use a cache' is a statement. 'We use a cache because reads dominate, accepting up to 30 seconds of staleness and the complexity of invalidation' is a decision." },
+    { "type": "p", "text": "A shared vocabulary makes those statements quick and precise. This lesson collects the tensions and the standard options so you can recall them under pressure." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 220, "alt": "Four axes of tension: latency versus throughput, consistency versus availability, cost versus performance, and simplicity versus flexibility. A design sits at a point on each.", "caption": "A design is a position on each of these axes. State where, and why.",
+      "nodes": [
+        { "id": "a", "label": "Latency", "x": 10, "y": 20, "w": 110 },
+        { "id": "b", "label": "Throughput", "x": 220, "y": 20, "w": 120 },
+        { "id": "c", "label": "Consistency", "x": 10, "y": 90, "w": 120 },
+        { "id": "d", "label": "Availability", "x": 220, "y": 90, "w": 120 },
+        { "id": "e", "label": "Cost", "x": 10, "y": 160, "w": 90 },
+        { "id": "f", "label": "Performance", "x": 220, "y": 160, "w": 120 },
+        { "id": "g", "label": "Simplicity", "x": 430, "y": 90, "w": 110 },
+        { "id": "h", "label": "Flexibility", "x": 430, "y": 160, "w": 110 }
+      ],
+      "edges": [ { "from": "a", "to": "b", "dashed": true }, { "from": "c", "to": "d", "dashed": true }, { "from": "e", "to": "f", "dashed": true }, { "from": "g", "to": "h", "dashed": true } ] },
+    { "type": "h", "text": "The sentence" },
+    { "type": "p", "text": "Practise stating decisions as: **'I choose X because of requirement Y, accepting cost Z, and I would mitigate it by W.'** For example: 'I choose asynchronous replication because write latency matters most, accepting that a failover may lose a second of writes, and I would mitigate it with semi-synchronous replication for payments.'" },
+    { "type": "h", "text": "A quick-reference table in words" },
+    { "type": "list", "items": [
+      "**Cache:** gains latency and offloads the database. Costs staleness, invalidation complexity, memory and a stampede risk.",
+      "**Replication:** gains availability and read capacity. Costs lag, stale reads, conflict handling and failover risk.",
+      "**Sharding:** gains storage and write capacity. Costs cross-shard queries and transactions, hot spots and resharding.",
+      "**Queue (asynchrony):** gains decoupling and burst absorption. Costs delay, duplicates, ordering limits and harder debugging.",
+      "**Denormalisation:** gains read speed. Costs write complexity and drift between copies.",
+      "**Strong consistency:** gains simple reasoning and safety. Costs latency and availability under partitions.",
+      "**Eventual consistency:** gains speed and availability. Costs stale reads and conflict resolution in the application.",
+      "**Microservices:** gain independent scaling and deployment. Cost network calls, distributed failure and operational overhead.",
+      "**Monolith:** gains simplicity and easy transactions. Costs coupling and a single scaling and deployment unit.",
+      "**Push (fan-out on write):** fast reads, expensive writes. **Pull (fan-out on read):** cheap writes, expensive reads.",
+      "**Batch:** efficient and simple, but delayed. **Stream:** fresh, but stateful and complex.",
+      "**SQL:** flexible queries and transactions. **NoSQL:** scale and flexible schema, with limited queries.",
+      "**Build:** control and fit. **Buy or use managed:** speed and less operational burden, with cost and less control."
+    ] },
+    { "type": "h", "text": "Habits of strong trade-off reasoning" },
+    { "type": "list", "items": [
+      "**Anchor in requirements.** There is no best option, only the best for these needs.",
+      "**Quantify** where you can: 'a 5 ms read versus a 50 ms read', 'about 3 TB, so a single node works'.",
+      "**Avoid absolutes** such as 'always' and 'never'. Say 'by default' and 'unless'.",
+      "**Start simple** and add complexity only when a requirement or number demands it, and say so.",
+      "**Name the failure mode** that your choice makes more likely."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**One decision, stated well**: how to count likes on a viral post." },
+    { "type": "steps", "items": [
+      "Weak: 'I'll use Redis to count likes.'",
+      "Better: 'Likes are write-heavy on viral posts, up to 50,000 per second on one post. A single counter row would be a hot spot, so I shard the counter into 16 keys and sum them on read.'",
+      "Trade-off: 'This gives up an exact, instant total. The displayed count lags by up to a second, which is fine for likes. I would not do this for an account balance.'",
+      "Failure: 'If a shard is lost, we lose some recent increments. I would write each like as an event to a log as the source of truth, and recompute counters from it.'",
+      "That answer states the problem, the choice, the cost, the boundary of when it applies, and the mitigation."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Naming trade-offs explicitly", "gain": "Shows depth and honesty.", "cost": "Takes extra words, so keep each to a sentence." },
+    { "choice": "Quantifying", "gain": "Concrete and persuasive.", "cost": "A wrong number can mislead, so say it is approximate." },
+    { "choice": "Starting simple", "gain": "Easier to explain and operate.", "cost": "May need rework when requirements grow, so say how." },
+    { "choice": "Offering alternatives", "gain": "Shows breadth.", "cost": "Can look indecisive without a clear pick." }
+  ],
+  "failures": [
+    { "scenario": "Absolute claims", "impact": "'NoSQL scales, SQL doesn't' is wrong in important cases and invites easy challenge.", "mitigation": "Qualify with the requirement and the numbers." },
+    { "scenario": "Listing benefits only", "impact": "Sounds like a sales pitch and hides your understanding of the costs.", "mitigation": "Always pair a gain with its cost." },
+    { "scenario": "Over-engineering", "impact": "Adding Kafka, sharding and multi-region for a small system.", "mitigation": "Tie each addition to a number or requirement." },
+    { "scenario": "Not owning the decision", "impact": "'It depends' with no conclusion.", "mitigation": "Say what it depends on, then pick and justify." }
+  ],
+  "realWorld": [
+    { "tech": "Architecture decision records", "usage": "Record the options, the decision and its consequences, in this same shape." },
+    { "tech": "Design review comments", "usage": "Experienced reviewers ask 'what does this cost, and what happens when it fails?'." },
+    { "tech": "Engineering blog postmortems", "usage": "Often explain which accepted trade-off bit them." }
+  ],
+  "interview": {
+    "expect": [
+      "Why did you choose that over the alternative?",
+      "What are the downsides of this approach?",
+      "When would you make a different choice?"
+    ],
+    "listenFor": [
+      "Gain and cost stated together.",
+      "Decisions tied to requirements and numbers.",
+      "Awareness of when the choice would flip."
+    ]
+  },
+  "quiz": [
+    { "q": "Which is the best-formed trade-off statement?", "choices": ["Caching is good", "I add a cache because reads dominate, accepting up to 30 seconds of staleness", "We should use Redis", "Everything should be consistent"], "answer": 1, "why": "It names the choice, the requirement behind it and the cost being accepted." },
+    { "q": "What does fan-out on write trade?", "choices": ["Cheap reads for expensive writes", "Cheap writes for expensive reads", "Nothing", "Latency for security"], "answer": 0, "why": "Precomputing feeds at write time makes reads fast, but one post triggers many writes." },
+    { "q": "Why avoid saying 'always' or 'never' about technologies?", "choices": ["It sounds rude", "The right answer depends on requirements, so absolutes are usually wrong", "Interviewers dislike words", "It is slower"], "answer": 1, "why": "Good choices depend on scale, consistency needs and constraints, so qualify claims." },
+    { "q": "A small system with modest traffic. What is the right default?", "choices": ["Start simple and add complexity only when a requirement demands it", "Shard from day one", "Deploy in five regions", "Build custom databases"], "answer": 0, "why": "Complexity has costs, so it should be justified by numbers or needs." }
+  ],
+  "related": { "concepts": ["trade-offs"] },
+  "references": [
+    { "title": "Kleppmann, Designing Data-Intensive Applications (book page)", "url": "https://dataintensive.net/", "note": "the standard text on data system trade-offs", "checked": "2026-11-30" },
+    { "title": "Fowler: Architecture decision record", "url": "https://martinfowler.com/bliki/ArchitectureDecisionRecord.html", "note": "recording decisions and their consequences", "checked": "2026-11-30" },
+    { "title": "Brewer, CAP twelve years later: How the rules have changed", "url": "https://www.infoq.com/articles/cap-twelve-years-later-how-the-rules-have-changed/", "note": "nuance on one famous trade-off", "checked": "2026-11-30" }
+  ],
+  "video": null
+}

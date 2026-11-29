@@ -1,0 +1,95 @@
+{
+  "slug": "vertical-vs-horizontal",
+  "title": "Vertical vs horizontal scaling",
+  "module": "scalability",
+  "level": "core",
+  "minutes": 12,
+  "written": "2026-11-29",
+  "summary": "Make one machine bigger, or add more machines: what each costs, where each stops working, and how to decide.",
+  "prerequisites": ["back-of-envelope-estimation", "availability-and-nines"],
+  "objectives": [
+    "Define vertical (scale up) and horizontal (scale out) scaling.",
+    "Say what each does for capacity, availability and complexity.",
+    "Identify which parts of a system scale out easily and which do not.",
+    "Choose a starting point and know the signals that mean it is time to change."
+  ],
+  "problem": [
+    { "type": "p", "text": "Traffic grows, and one day a single server cannot keep up. There are two answers. **Scale up (vertical):** replace it with a bigger machine, with more CPU, memory and faster disks. **Scale out (horizontal):** add more machines and share the work among them." },
+    { "type": "p", "text": "Vertical scaling is easy but has a ceiling and a single point of failure. Horizontal scaling has almost no ceiling and removes single points of failure, but only if the work can actually be split, which is the hard part of system design." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 220, "alt": "On the left, one small server is replaced by one large server. On the right, one server becomes several servers behind a load balancer.", "caption": "Up: a bigger box. Out: more boxes plus something to share the work.",
+      "nodes": [
+        { "id": "a", "label": "Small server", "x": 10, "y": 20, "w": 130 },
+        { "id": "b", "label": "Large server", "sub": "vertical", "x": 220, "y": 10, "w": 150, "h": 64, "kind": "accent" },
+        { "id": "lb", "label": "Load balancer", "x": 10, "y": 130, "w": 140 },
+        { "id": "s1", "label": "Server 1", "x": 230, "y": 110, "w": 100 },
+        { "id": "s2", "label": "Server 2", "x": 230, "y": 165, "w": 100 },
+        { "id": "s3", "label": "Server 3", "x": 360, "y": 138, "w": 100 }
+      ],
+      "edges": [ { "from": "a", "to": "b", "label": "scale up" }, { "from": "lb", "to": "s1" }, { "from": "lb", "to": "s2" }, { "from": "s1", "to": "s3", "dashed": true } ] },
+    { "type": "h", "text": "Vertical scaling" },
+    { "type": "list", "items": [
+      "**Pros:** no application change, no distribution problems, simplest operations, strong consistency is easy on one machine.",
+      "**Cons:** there is a maximum machine size, cost per unit rises steeply at the top end, upgrades often need downtime, and one machine is a single point of failure."
+    ] },
+    { "type": "h", "text": "Horizontal scaling" },
+    { "type": "list", "items": [
+      "**Pros:** capacity grows by adding commodity machines, there is no hard ceiling, and losing one machine loses only a share of capacity.",
+      "**Cons:** you need a way to share requests (a load balancer), the work must be splittable, and you now deal with network failures, partial failure, data consistency and operations at scale."
+    ] },
+    { "type": "h", "text": "What scales out easily" },
+    { "type": "p", "text": "**Stateless request handling** scales out trivially: any server can serve any request. **State** is the hard part. Data must be replicated (copied, for reads and availability) or partitioned (split, for capacity), which is the subject of the database and distributed-systems modules. A common first step is to keep the application tier stateless and scale it horizontally, while scaling the database vertically for as long as possible and adding read replicas next." }
+  ],
+  "example": [
+    { "type": "p", "text": "**A growing web application** that peaks at 2,000 requests per second against one application server and one database." },
+    { "type": "steps", "items": [
+      "**Stage 1:** both on modest machines. CPU on the app server reaches 80% at peak.",
+      "**Stage 2:** move to a bigger app server. Quick and easy, but it is still one machine, and an upgrade needs a restart.",
+      "**Stage 3:** run four smaller stateless app servers behind a load balancer. Capacity is now four times larger, a failure costs a quarter of capacity, and deployments can roll one server at a time.",
+      "**Stage 4:** the database is the bottleneck. First scale it up, then add read replicas for read-heavy traffic, then add caching. Only when a single primary cannot take the writes do you partition (shard) the data.",
+      "**Lesson:** scale out the tier that can be stateless first; scale state last, because it is the hardest to change."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Scale up", "gain": "Fast to do, no code change, simple consistency.", "cost": "Ceiling, rising price per unit and a single point of failure." },
+    { "choice": "Scale out", "gain": "Near-linear capacity growth and fault tolerance.", "cost": "Load balancing, distributed state and more operational complexity." },
+    { "choice": "Many small machines", "gain": "Cheap commodity hardware and small failure domains.", "cost": "More machines to manage, and more network traffic between them." },
+    { "choice": "A few big machines", "gain": "Fewer things to manage and less network overhead.", "cost": "Larger blast radius for each failure." }
+  ],
+  "failures": [
+    { "scenario": "Scaling out a stateful tier naively", "impact": "Users lose their session or see different data depending on which server they hit.", "mitigation": "Move state to a shared store, or make requests independent of the server." },
+    { "scenario": "Bottleneck moves", "impact": "Adding app servers just moves the bottleneck to the database, and throughput does not improve.", "mitigation": "Find the real bottleneck with measurement before scaling anything." },
+    { "scenario": "Vertical limit reached unexpectedly", "impact": "The biggest machine is not big enough and there is no plan B, forcing a rushed redesign.", "mitigation": "Track headroom and plan scale-out before you need it." },
+    { "scenario": "Uneven distribution", "impact": "A few servers are overloaded while others idle, so the cluster fails at a fraction of its theoretical capacity.", "mitigation": "Balance by load, not just by turn, and watch per-server metrics." }
+  ],
+  "realWorld": [
+    { "tech": "Web and API tiers", "usage": "Almost always horizontally scaled behind load balancers, often with autoscaling." },
+    { "tech": "Relational databases (PostgreSQL, MySQL)", "usage": "Commonly scaled up first, then given read replicas, and sharded only when necessary." },
+    { "tech": "Distributed stores (Cassandra, DynamoDB)", "usage": "Designed from the start to scale out by partitioning data across many nodes." }
+  ],
+  "interview": {
+    "expect": [
+      "How would you scale this system to ten times the traffic?",
+      "When would you scale vertically instead?",
+      "Which part of this design is hardest to scale, and why?"
+    ],
+    "listenFor": [
+      "You start with measurement and the actual bottleneck.",
+      "You separate stateless tiers (easy) from stateful ones (hard).",
+      "You do not shard before simpler steps are exhausted."
+    ]
+  },
+  "quiz": [
+    { "q": "Which tier is the easiest to scale horizontally?", "choices": ["A stateless application server", "A single-primary database", "A server holding user sessions in memory", "A file system on one disk"], "answer": 0, "why": "Stateless servers can each handle any request, so adding more is trivial. The others hold state that must be shared or split." },
+    { "q": "What is a main drawback of vertical scaling?", "choices": ["It needs a load balancer", "There is a ceiling, rising cost and a single point of failure", "It requires sharding", "It makes consistency harder"], "answer": 1, "why": "A machine can only be so large, big machines cost disproportionately more, and one machine failing takes everything down." },
+    { "q": "You add application servers and throughput does not improve. What is the most likely reason?", "choices": ["The load balancer is too fast", "The bottleneck is elsewhere, such as the database", "TLS is on", "The servers are too small"], "answer": 1, "why": "Adding capacity to a tier that is not the bottleneck changes nothing. Measure where the time goes first." }
+  ],
+  "related": { "concepts": ["scale up", "scale out"] },
+  "references": [
+    { "title": "AWS Well-Architected Framework: Performance efficiency pillar", "url": "https://docs.aws.amazon.com/wellarchitected/latest/performance-efficiency-pillar/welcome.html", "note": "selecting and scaling resources", "checked": "2026-11-29" },
+    { "title": "Google SRE Book: Addressing cascading failures", "url": "https://sre.google/sre-book/addressing-cascading-failures/", "note": "what happens when capacity is not enough", "checked": "2026-11-29" },
+    { "title": "Martin Fowler: Scaling (bliki)", "url": "https://martinfowler.com/bliki/", "note": "architectural writing on scaling and design", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

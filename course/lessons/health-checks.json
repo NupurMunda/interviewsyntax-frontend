@@ -1,0 +1,96 @@
+{
+  "slug": "health-checks",
+  "title": "Health checks and failover",
+  "module": "scalability",
+  "level": "core",
+  "minutes": 12,
+  "written": "2026-11-29",
+  "summary": "How a system notices that a server is unhealthy, takes it out of rotation and brings it back, without flapping or false alarms.",
+  "prerequisites": ["load-balancing"],
+  "objectives": [
+    "Distinguish liveness, readiness and deep health checks.",
+    "Compare active and passive failure detection.",
+    "Tune intervals and thresholds to balance speed against false positives.",
+    "Explain failover for stateless and stateful components, including split-brain."
+  ],
+  "problem": [
+    { "type": "p", "text": "Redundancy only helps if traffic stops going to the broken copy. A load balancer that cannot tell a healthy server from a dead one keeps sending requests into the void. Failure detection is the step that turns 'we have spare servers' into 'users do not notice the failure'." },
+    { "type": "p", "text": "Detection is a guess. A slow answer might mean a dead server or just a busy one. Too trigger-happy and you remove healthy servers, shrinking capacity until the rest overload. Too slow and users hit errors for a long time." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 190, "alt": "A load balancer probes each server on an interval. Servers that fail several probes in a row are removed from rotation, and re-added after several successes.", "caption": "Probe, count, decide. Hysteresis keeps a flapping server from bouncing in and out.",
+      "nodes": [
+        { "id": "lb", "label": "Load balancer", "sub": "probe every 5 s", "x": 10, "y": 65, "w": 150, "h": 54, "kind": "accent" },
+        { "id": "a", "label": "Server A", "sub": "healthy", "x": 300, "y": 10, "w": 130, "kind": "ok" },
+        { "id": "b", "label": "Server B", "sub": "failing", "x": 300, "y": 120, "w": 130, "kind": "bad" },
+        { "id": "p", "label": "In rotation", "x": 500, "y": 10, "w": 120 }
+      ],
+      "edges": [ { "from": "lb", "to": "a", "label": "ok" }, { "from": "lb", "to": "b", "label": "fail x3", "dashed": true }, { "from": "a", "to": "p" } ] },
+    { "type": "h", "text": "Kinds of checks" },
+    { "type": "list", "items": [
+      "**Liveness:** is the process running at all? If not, restart it. Keep it trivial, so a slow dependency never causes restarts.",
+      "**Readiness:** can it serve traffic right now? A server warming up, draining or missing its database should be alive but not ready.",
+      "**Deep (dependency) checks:** also test the database or downstream calls. They catch more, but a shared dependency outage can make every server look unhealthy at once, so the whole fleet is removed."
+    ] },
+    { "type": "h", "text": "Active and passive detection" },
+    { "type": "p", "text": "**Active** checks send probes on a timer (an HTTP GET to `/healthz`). **Passive** detection watches real traffic: if a server returns errors or times out for real requests, mark it down. Use both. Active checks find a failure when no traffic is flowing, and passive ones react within a request or two." },
+    { "type": "h", "text": "Thresholds and hysteresis" },
+    { "type": "p", "text": "Require several consecutive failures to mark a server down (for example 3) and several successes to mark it up (for example 2 to 5). Detection time is roughly `interval × failure threshold`: 5 s × 3 is about 15 s of errors, which you may need to shorten for critical paths. Also bring recovered servers back gradually (**slow start**) so a cold server is not hit with its full share at once." },
+    { "type": "h", "text": "Failover" },
+    { "type": "list", "items": [
+      "**Stateless tier:** just stop routing to the failed server. Nothing to move.",
+      "**Stateful tier (a database primary):** promote a replica, repoint clients, and make sure the old primary cannot still accept writes. If two nodes both believe they are primary (**split-brain**), data diverges. Use a consensus-based coordinator or fencing so that only one primary is possible."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**An API behind a load balancer** with 6 servers. Probes run every 5 seconds against `/healthz`, 3 failures to mark down, 2 successes to mark up." },
+    { "type": "steps", "items": [
+      "A server hits an out-of-memory crash at second 0. Real requests to it begin failing immediately, so passive detection ejects it after two errors, within a second or two.",
+      "Without passive detection, active checks would take about 15 seconds. With 6 servers, one in six requests would fail for that time.",
+      "The server restarts and passes two probes (10 s). It returns with slow start, receiving a growing share over 30 seconds.",
+      "Later, the database goes down. A deep check on every server would mark all 6 as down and remove them all, so the load balancer serves nothing. The team changes readiness to check only local state, and handles the database failure inside the application, returning degraded responses."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Frequent probes", "gain": "Faster detection.", "cost": "More probe traffic and more false positives on a brief blip." },
+    { "choice": "Higher failure thresholds", "gain": "Fewer false removals.", "cost": "Longer time before a real failure is acted on." },
+    { "choice": "Deep health checks", "gain": "Catch broken dependencies and misconfigurations.", "cost": "A shared dependency fault can take the whole fleet out of rotation." },
+    { "choice": "Automatic failover of stateful nodes", "gain": "Short recovery time.", "cost": "Risk of false failover and split-brain, and possible loss of unreplicated writes." }
+  ],
+  "failures": [
+    { "scenario": "Health endpoint says OK while the app is broken", "impact": "A shallow check returns 200 even though real requests fail, so traffic continues to a bad server.", "mitigation": "Pair shallow checks with passive error-rate detection and meaningful readiness logic." },
+    { "scenario": "All servers marked unhealthy", "impact": "A dependency outage or a bad check removes every server, so the service is down although it could have served degraded traffic.", "mitigation": "Make checks local, and fail open when a large share of the fleet is down." },
+    { "scenario": "Flapping", "impact": "A marginal server alternates between up and down, causing errors and churn.", "mitigation": "Use hysteresis, with different thresholds for down and up, and a hold-down time." },
+    { "scenario": "Split-brain after failover", "impact": "Two primaries accept writes and the data diverges.", "mitigation": "Use leases or consensus for leadership, plus fencing tokens so the old primary is rejected." }
+  ],
+  "realWorld": [
+    { "tech": "Kubernetes probes", "usage": "Liveness, readiness and startup probes decide when to restart a container and when to send it traffic." },
+    { "tech": "AWS load balancer target health", "usage": "Configurable intervals, thresholds and health endpoints remove unhealthy targets automatically." },
+    { "tech": "Patroni and orchestrators for PostgreSQL", "usage": "Use a distributed consensus store to elect a single primary and fence the old one." }
+  ],
+  "interview": {
+    "expect": [
+      "How does the system detect that a server has failed?",
+      "How fast should failover be, and what does it cost?",
+      "How do you avoid split-brain?"
+    ],
+    "listenFor": [
+      "You separate liveness from readiness and avoid deep checks that cascade.",
+      "You state the detection time as interval times threshold.",
+      "You raise fencing or consensus for stateful failover."
+    ]
+  },
+  "quiz": [
+    { "q": "Probes run every 10 s and a server is marked down after 3 consecutive failures. About how long can a dead server keep receiving traffic?", "choices": ["3 seconds","10 seconds","About 30 seconds","Never"], "answer": 2, "why": "Detection time is roughly interval times threshold, so 10 s × 3 = 30 s, unless passive detection reacts sooner." },
+    { "q": "Why can a deep health check that tests the database be dangerous?", "choices": ["If the database fails, every server fails its check and the whole fleet is removed at once","It is slow to write","It uses UDP","It disables caching"], "answer": 0, "why": "A shared dependency fault makes all servers look unhealthy together, turning a partial problem into a complete outage." },
+    { "q": "What is split-brain?", "choices": ["A DNS record with two addresses","A load balancer with two algorithms","A cache with two copies","Two nodes both believing they are the primary and accepting writes"], "answer": 3, "why": "Two primaries accept different writes, and the data diverges. Fencing and consensus prevent it." },
+    { "q": "What is the purpose of slow start for a recovered server?", "choices": ["To test the network","To avoid overwhelming a cold server with its full share of traffic at once","To change its IP","To reduce probe cost"], "answer": 1, "why": "A freshly started server has cold caches and connections, so ramping traffic up gradually keeps it from falling over again." }
+  ],
+  "related": { "concepts": ["health checks", "failover", "split-brain"] },
+  "references": [
+    { "title": "Kubernetes: Liveness, readiness and startup probes", "url": "https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/", "note": "the three probe types", "checked": "2026-11-29" },
+    { "title": "Envoy: Health checking", "url": "https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/health_checking", "note": "active checks, outlier detection and thresholds", "checked": "2026-11-29" },
+    { "title": "Amazon Builders' Library: Implementing health checks", "url": "https://aws.amazon.com/builders-library/implementing-health-checks/", "note": "pitfalls of deep checks", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

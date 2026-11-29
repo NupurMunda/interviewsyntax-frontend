@@ -1,0 +1,102 @@
+{
+  "slug": "partial-failure",
+  "title": "Partial failure and unreliable networks",
+  "module": "distributed-systems",
+  "level": "core",
+  "minutes": 20,
+  "written": "2026-11-29",
+  "summary": "In a distributed system parts fail while the rest keeps running, and a missing reply never tells you what actually happened.",
+  "prerequisites": ["replication", "request-lifecycle"],
+  "objectives": [
+    "Explain why distributed systems have partial failure and single machines do not.",
+    "Distinguish a lost request, a lost response and a slow response, and why a caller cannot tell them apart.",
+    "Use timeouts, retries and idempotency together without causing duplicates.",
+    "List the 'fallacies of distributed computing' that cause real bugs."
+  ],
+  "problem": [
+    { "type": "p", "text": "On one machine, a program either works or crashes. Across a network, one machine can crash while another keeps going, a link can drop, or a reply can arrive late. This is **partial failure**, and it is the defining difficulty of distributed systems." },
+    { "type": "p", "text": "When you call another service and hear nothing back, you do not know whether the request never arrived, arrived and failed, arrived and **succeeded** with the reply lost, or is just slow. Every reliable design starts from accepting this uncertainty." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 220, "alt": "A client sends a request to a server and waits. Three different problems all look the same to the client: the request was lost, the response was lost, or the server is slow.", "caption": "From the client's side, three very different situations produce the same symptom: silence.",
+      "nodes": [
+        { "id": "c", "label": "Client", "sub": "waits, then times out", "x": 10, "y": 80, "w": 150, "h": 54 },
+        { "id": "s", "label": "Server", "x": 450, "y": 80, "w": 110, "h": 54 },
+        { "id": "a", "label": "Request lost", "x": 220, "y": 10, "w": 150, "kind": "bad" },
+        { "id": "b", "label": "Response lost", "x": 220, "y": 85, "w": 150, "kind": "bad" },
+        { "id": "d", "label": "Server slow", "x": 220, "y": 160, "w": 150, "kind": "bad" }
+      ],
+      "edges": [ { "from": "c", "to": "a", "dashed": true }, { "from": "c", "to": "b", "dashed": true }, { "from": "c", "to": "d", "dashed": true }, { "from": "a", "to": "s", "dashed": true } ] },
+    { "type": "h", "text": "What can go wrong" },
+    { "type": "list", "items": [
+      "**Message lost or delayed:** packets are dropped or queued behind others. There is no upper bound on delay.",
+      "**Node crash:** a process or machine stops, sometimes in the middle of an operation.",
+      "**Network partition:** the network splits so that two groups of healthy nodes cannot reach each other, and each side may think the other is dead.",
+      "**Slow, not dead:** a node under heavy load or in a long garbage-collection pause is indistinguishable from a crashed one until it answers.",
+      "**Duplicates and reordering:** a retried message can arrive twice, or after a later one."
+    ] },
+    { "type": "h", "text": "The core tools" },
+    { "type": "list", "items": [
+      "**Timeouts:** the only way to stop waiting. A timeout is a guess: too short causes false alarms, too long wastes resources.",
+      "**Retries:** try again after a failure. Retrying can cause the operation to run twice, so retries need **idempotent** operations or idempotency keys.",
+      "**Backoff with jitter:** wait longer between attempts, with randomness, so retries do not synchronise into a storm.",
+      "**Redundancy:** more than one copy of a node, so one failing does not stop the service."
+    ] },
+    { "type": "p", "text": "In the simulation, pick which failure happens, and set the number of retries and whether the request is idempotent. Watch how a lost response turns into a duplicate charge unless the operation is made safe to repeat." },
+    { "type": "scene", "ref": "failures" },
+    { "type": "h", "text": "The fallacies of distributed computing" },
+    { "type": "p", "text": "A famous list of wrong assumptions that cause bugs: the network is reliable, latency is zero, bandwidth is infinite, the network is secure, topology does not change, there is one administrator, transport cost is zero, and the network is homogeneous. Each one, assumed in code, becomes a production incident." }
+  ],
+  "example": [
+    { "type": "p", "text": "**A payment service** calls a card processor with a 2 second timeout." },
+    { "type": "steps", "items": [
+      "The request is sent. The processor charges the card in 1.5 seconds and replies, but the reply is delayed by a congested link and arrives at 2.4 seconds.",
+      "The client times out at 2 seconds. It cannot know the charge happened. If it reports failure, the customer may retry and be charged twice, or the order is lost while the money was taken.",
+      "Fix 1: give every payment attempt an idempotency key. A retry with the same key returns the original result instead of charging again.",
+      "Fix 2: after an ambiguous timeout, **query** the processor for the status of that key before deciding. Asking is safe because it changes nothing.",
+      "Fix 3: reconcile: a nightly job compares your records with the processor's and repairs differences."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "Short timeouts", "gain": "Failures are detected quickly and resources are freed.", "cost": "More false alarms, and extra load from retries of requests that were merely slow." },
+    { "choice": "Long timeouts", "gain": "Fewer false alarms.", "cost": "Slow failure detection, with threads and connections held in the meantime." },
+    { "choice": "Automatic retries", "gain": "Hides brief glitches from users.", "cost": "Duplicate work, and amplified load during incidents." },
+    { "choice": "At-least-once with idempotency", "gain": "Never loses a request, and duplicates are harmless.", "cost": "Every operation must be designed to be safe to repeat." }
+  ],
+  "failures": [
+    { "scenario": "Ambiguous timeout on a write", "impact": "The caller does not know whether the write happened, so it may duplicate it or drop it.", "mitigation": "Use idempotency keys, and check the status before retrying." },
+    { "scenario": "Network partition", "impact": "Both sides keep running, each believing the other is down, and may take conflicting actions.", "mitigation": "Use quorums and leases so that only one side can make progress." },
+    { "scenario": "Retry storm", "impact": "Clients retrying together overload a recovering service so it cannot recover.", "mitigation": "Exponential backoff with jitter, retry budgets and circuit breakers." },
+    { "scenario": "Long pause mistaken for death", "impact": "A node paused by garbage collection is declared dead, then wakes up and acts as if nothing happened.", "mitigation": "Use fencing tokens so stale actors are rejected." }
+  ],
+  "realWorld": [
+    { "tech": "Peter Deutsch's fallacies of distributed computing", "usage": "Used in design reviews as a checklist of assumptions to challenge." },
+    { "tech": "Jepsen testing", "usage": "Injects partitions and crashes into databases and publishes where their guarantees break." },
+    { "tech": "AWS and Google client libraries", "usage": "Include built-in retry with exponential backoff and jitter for transient failures." }
+  ],
+  "interview": {
+    "expect": [
+      "What happens if the call to the other service times out?",
+      "How do you retry safely?",
+      "What if the network is partitioned?"
+    ],
+    "listenFor": [
+      "You say that a timeout does not tell you whether the operation ran.",
+      "You pair retries with idempotency.",
+      "You design for duplicates, delays and reordering, and not only crashes."
+    ]
+  },
+  "quiz": [
+    { "q": "A client times out waiting for a payment response. What can it conclude?", "choices": ["The payment failed", "The payment succeeded", "Nothing for sure: it may have failed, succeeded or still be running", "The network is down"], "answer": 2, "why": "A timeout only says no reply arrived in time. The request may have been lost, completed with a lost reply, or still be in progress." },
+    { "q": "What makes a retry safe for a non-idempotent operation?", "choices": ["A longer timeout", "An idempotency key that lets the server recognise and not repeat the operation", "More servers", "Compression"], "answer": 1, "why": "The server stores the result under the key, and a repeat returns it without redoing the work." },
+    { "q": "Why add random jitter to retry delays?", "choices": ["To shorten the delay", "So many clients do not retry at the same instant and re-overload the service", "To avoid timeouts", "To keep order"], "answer": 1, "why": "Without jitter, clients that failed together retry together, producing synchronised bursts." },
+    { "q": "What is a network partition?", "choices": ["A disk split in two", "Healthy nodes being split into groups that cannot reach each other", "A DNS record", "A full queue"], "answer": 1, "why": "Both sides keep running but cannot communicate, so each may wrongly believe the other is down." }
+  ],
+  "related": { "concepts": ["partial failure", "timeouts", "retries"] },
+  "references": [
+    { "title": "Waldo et al., A Note on Distributed Computing", "url": "https://scholar.harvard.edu/waldo/publications/note-distributed-computing", "note": "why remote calls are not local calls", "checked": "2026-11-29" },
+    { "title": "Amazon Builders' Library: Timeouts, retries and backoff with jitter", "url": "https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/", "note": "practical rules for retries", "checked": "2026-11-29" },
+    { "title": "Jepsen", "url": "https://jepsen.io/", "note": "testing distributed systems under failure", "checked": "2026-11-29" }
+  ],
+  "video": null
+}

@@ -1,0 +1,101 @@
+{
+  "slug": "slos-and-alerting",
+  "title": "SLIs, SLOs and alerting",
+  "module": "security-and-observability",
+  "level": "core",
+  "minutes": 15,
+  "written": "2026-11-30",
+  "summary": "Turning reliability into a number the business agrees on, spending an error budget, and alerting on what matters instead of on every blip.",
+  "prerequisites": ["metrics-logs-traces", "availability-and-nines"],
+  "objectives": [
+    "Define SLI, SLO and SLA and the differences between them.",
+    "Choose meaningful SLIs from the user's point of view.",
+    "Compute an error budget and describe burn-rate alerts.",
+    "Design alerts that are actionable, and runbooks and on-call practice that reduce fatigue."
+  ],
+  "problem": [
+    { "type": "p", "text": "'Make it reliable' is not a target. Without a number, teams either over-invest in reliability nobody needs or ship recklessly until users leave. Meanwhile, alerts fire for every spike until engineers ignore them, and then miss the one that matters." },
+    { "type": "p", "text": "**Service level objectives** give a shared, measurable definition of 'reliable enough', and they tell you how much risk you can take. Alerts then follow from how fast you are consuming that allowance." }
+  ],
+  "mechanics": [
+    { "type": "diagram", "width": 640, "height": 200, "alt": "A service level indicator is measured, compared with a service level objective to give an error budget. A burn rate alert fires when the budget is being consumed too fast.", "caption": "Measure, compare with the target, and alert on how fast the budget is burning.",
+      "nodes": [
+        { "id": "i", "label": "SLI", "sub": "good requests / total", "x": 10, "y": 70, "w": 150 },
+        { "id": "o", "label": "SLO", "sub": "99.9% over 30 days", "x": 210, "y": 70, "w": 150, "kind": "accent" },
+        { "id": "b", "label": "Error budget", "sub": "0.1% = 43 min", "x": 410, "y": 20, "w": 170 },
+        { "id": "a", "label": "Burn-rate alert", "x": 410, "y": 130, "w": 170, "kind": "bad" }
+      ],
+      "edges": [ { "from": "i", "to": "o" }, { "from": "o", "to": "b" }, { "from": "b", "to": "a" } ] },
+    { "type": "h", "text": "SLI, SLO, SLA" },
+    { "type": "list", "items": [
+      "**SLI (indicator):** a measurement of behaviour, such as the proportion of requests that succeed and complete within 300 ms.",
+      "**SLO (objective):** the target for an SLI over a window: '99.9% of requests are good over 30 days'. An internal goal.",
+      "**SLA (agreement):** a contract with consequences (credits or penalties) if a target is missed, usually looser than the internal SLO."
+    ] },
+    { "type": "h", "text": "Choosing good SLIs" },
+    { "type": "p", "text": "Measure what users experience. Typical SLIs: **availability** (successful responses / valid requests), **latency** (fraction faster than a threshold), **correctness** and **freshness** (data not older than N minutes), and **throughput** for pipelines. Measure as close to the user as practical (at the load balancer or from client probes), and use a few SLIs per user journey, not hundreds. CPU use is not an SLI, since users do not feel it directly." },
+    { "type": "h", "text": "Error budgets" },
+    { "type": "p", "text": "The error budget is `1 − SLO`. A 99.9% SLO over 30 days allows 0.1% of requests (or about 43 minutes of total outage) to be bad. While budget remains, ship features and take risks. When it is nearly spent, slow down, fix reliability and freeze risky launches. This turns the usual argument between speed and stability into a shared rule." },
+    { "type": "h", "text": "Alerting on burn rate" },
+    { "type": "p", "text": "Do not alert on a single error spike or a raw threshold. Alert when the **budget is burning fast enough to matter**. The **burn rate** is how many times faster than allowed you are consuming budget: a burn rate of 1 would exactly use up the budget over the window, and 14.4 would use up a 30-day budget in about 2 days. A common design uses several windows: page on a fast burn (for example 14.4× over 1 hour, confirmed over 5 minutes), and open a ticket on a slow burn (for example 1× over 3 days). This catches both sudden outages and slow leaks, and ignores brief noise." },
+    { "type": "h", "text": "Good alerts and on-call" },
+    { "type": "list", "items": [
+      "Every page must be **urgent, actionable and about user impact**. If nobody needs to act now, make it a ticket or a dashboard.",
+      "Link each alert to a **runbook**: what it means, how to check, how to mitigate.",
+      "Alert on **symptoms** (users affected) more than on **causes** (a disk is 80% full), except for causes that will become symptoms soon.",
+      "Track **alert noise**, review after incidents with blameless postmortems, and delete alerts that do not lead to action."
+    ] }
+  ],
+  "example": [
+    { "type": "p", "text": "**An API with a 99.9% availability SLO over 30 days**, around 100 million requests a month." },
+    { "type": "steps", "items": [
+      "Error budget: `0.1% × 100 million = 100,000` failed requests per 30 days.",
+      "On the 10th, a bad deployment causes 5% errors for 20 minutes at about 230 requests a second. That is about 13,800 failed requests, about 14% of the budget gone in one incident.",
+      "A fast-burn alert fires within 5 minutes: at 5% errors the burn rate is 50× the allowed 0.1%, so it pages. The on-call engineer follows the runbook and rolls back.",
+      "Over the rest of the month, a slow memory leak causes 0.3% errors, a 3× burn. The slow-burn alert opens a ticket, which the team handles during working hours before the budget is exhausted.",
+      "By the 25th, 70% of the budget is used. The team defers a risky migration to next month, using the budget policy they agreed with product."
+    ] }
+  ],
+  "tradeoffs": [
+    { "choice": "A stricter SLO", "gain": "Better user experience.", "cost": "Each extra nine multiplies cost and slows feature work." },
+    { "choice": "A looser SLO", "gain": "More freedom to change fast.", "cost": "Users may experience more failures." },
+    { "choice": "Burn-rate alerts", "gain": "Few, meaningful pages with low noise.", "cost": "More complex to set up than a simple threshold." },
+    { "choice": "Many alerts", "gain": "More coverage.", "cost": "Alert fatigue, so important ones get ignored." }
+  ],
+  "failures": [
+    { "scenario": "Alert fatigue", "impact": "Engineers ignore pages because most are noise, and a real outage is missed.", "mitigation": "Page only on user-impacting, actionable conditions, and prune regularly." },
+    { "scenario": "SLI that does not reflect user experience", "impact": "Dashboards are green while users are unhappy.", "mitigation": "Measure at the edge or from the client side, and review SLIs with user feedback." },
+    { "scenario": "SLO nobody enforces", "impact": "The budget is spent and nothing changes, so the SLO is decorative.", "mitigation": "Agree an error budget policy with product in advance." },
+    { "scenario": "Monitoring that fails with the system", "impact": "The alerting stack shares infrastructure with the service, so a failure silences it.", "mitigation": "Independent monitoring, external probes and a watchdog alert for missing data." }
+  ],
+  "realWorld": [
+    { "tech": "Google SRE", "usage": "Popularised SLOs, error budgets and burn-rate alerting." },
+    { "tech": "Prometheus Alertmanager, PagerDuty and Opsgenie", "usage": "Alert routing, grouping, escalation and on-call schedules." },
+    { "tech": "Sloth and Pyrra", "usage": "Tools that generate SLO and burn-rate alert rules for Prometheus." }
+  ],
+  "interview": {
+    "expect": [
+      "How would you define reliability for this service?",
+      "What would you alert on, and what would you not page for?",
+      "What is an error budget and how is it used?"
+    ],
+    "listenFor": [
+      "You define SLIs from the user's perspective and set an SLO.",
+      "You compute the budget in concrete terms.",
+      "You talk about actionable alerts and noise reduction."
+    ]
+  },
+  "quiz": [
+    { "q": "A 99.9% SLO over 30 days allows about how much total downtime?", "choices": ["4 minutes","7 hours","43 minutes","3 days"], "answer": 2, "why": "0.1% of 30 days (43,200 minutes) is about 43 minutes." },
+    { "q": "What is the difference between an SLO and an SLA?", "choices": ["An SLO is an internal target, an SLA is a contract with consequences","None","An SLA is always stricter","An SLO is legal"], "answer": 0, "why": "SLAs are external commitments with penalties and are usually set looser than the internal SLO to leave a margin." },
+    { "q": "Why alert on burn rate instead of a fixed error threshold?", "choices": ["It is simpler","To reduce metrics","Thresholds are not supported","It pages when the error budget is being consumed fast enough to matter, and ignores harmless blips"], "answer": 3, "why": "Burn rate links alerts to the impact on the objective, so brief noise is ignored while serious or sustained problems page." },
+    { "q": "Which is a better thing to page an engineer for?", "choices": ["A CPU at 75% for a minute","Users are seeing a high error rate that threatens the SLO","A log line at warning level","A disk at 60%"], "answer": 1, "why": "Pages should reflect urgent, user-visible impact that needs human action." }
+  ],
+  "related": { "concepts": ["SLO", "SLI", "error budget", "alerting"] },
+  "references": [
+    { "title": "Google SRE Workbook: Implementing SLOs", "url": "https://sre.google/workbook/implementing-slos/", "note": "choosing SLIs and setting targets", "checked": "2026-11-30" },
+    { "title": "Google SRE Workbook: Alerting on SLOs", "url": "https://sre.google/workbook/alerting-on-slos/", "note": "burn-rate alerts with multiple windows", "checked": "2026-11-30" },
+    { "title": "Google SRE Book: Practical alerting", "url": "https://sre.google/sre-book/practical-alerting/", "note": "symptoms versus causes", "checked": "2026-11-30" }
+  ],
+  "video": null
+}
