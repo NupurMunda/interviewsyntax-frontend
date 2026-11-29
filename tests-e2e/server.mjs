@@ -27,7 +27,11 @@ const PUBLIC = {
   '/api/v1/ping': () => ({}),
   '/api/v1/prep/ai': () => ({ data: QUESTIONS, meta: { total: 2, questions: 2, topics: [{ name: 'LLM', answered: 2, total: 2 }], companies: [] } }),
   '/api/v1/prep/system-design': () => ({ data: [{ id: 301, title: 'Design a URL shortener', topics: [], written: null, summary: 'Short links', concepts: [], links: [] }], meta: { total: 1, questions: 1, topics: [], companies: [] } }),
-  '/api/v1/companies/acme': () => ({ data: { id: 1, name: 'Acme', slug: 'acme', categories: { dsa: 2, hld: 0, ai: 1 }, profile: null } }),
+  '/api/v1/companies/acme': () => ({ data: { id: 1, name: 'Acme', slug: 'acme', categories: { dsa: 2, hld: 0, ai: 1 }, profile: null,
+    mix: { windows: {
+      '6m': { total: 4, easy: 1, medium: 2, hard: 1, topics: [{ name: 'Array', n: 3 }, { name: 'Hash Table', n: 2 }] },
+      all: { total: 10, easy: 4, medium: 5, hard: 1, topics: [{ name: 'Array', n: 8 }, { name: 'Graph', n: 3 }] },
+    } } } }),
   '/api/v1/companies/acme/dsa': () => ({ data: [{ id: 201, title: 'Two Sum', url: 'https://example.com/two-sum', difficulty: 'Easy', topics: ['Array'] }, { id: 202, title: 'Valid Parentheses', url: 'https://example.com/vp', difficulty: 'Easy', topics: ['Stack'] }], meta: { total: 2 } }),
   '/api/v1/companies/acme/ai': () => ({ data: [{ id: 101, title: 'How does attention work?', has_answer: true, url: null, topics: ['LLM'] }], meta: { total: 1 } }),
   '/api/v1/resources/101': () => ({ data: { id: 101, title: 'How does attention work?', category: 'ai', topics: ['LLM'], url: null, answer: null, solutions: [], companies: [] } }),

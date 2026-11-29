@@ -625,3 +625,16 @@ test.describe('Foundations course progress (signed in)', () => {
     await expect(lessonButton(page, 'Caching')).toHaveText('Not Started');
   });
 });
+
+test('a company page shows the question mix, switchable between the last 6 months and all time', async ({ page }) => {
+  await page.goto(`${ON}/c/acme`);
+  await expect(page.getByRole('heading', { name: 'Question mix' })).toBeVisible();
+  await expect(page.getByText('4 coding questions reported')).toBeVisible();
+  await expect(page.getByLabel('Medium: 2 of 4 questions')).toBeVisible();
+  await expect(page.getByText('Hash Table 2')).toBeVisible();
+  await page.getByRole('button', { name: 'All time' }).click();
+  await expect(page.getByText('10 coding questions reported')).toBeVisible();
+  await expect(page.getByLabel('Easy: 4 of 10 questions')).toBeVisible();
+  await expect(page.getByText('Graph 3')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'All time' })).toHaveAttribute('aria-pressed', 'true');
+});

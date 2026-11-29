@@ -280,12 +280,52 @@ function profileCard(profile) {
   return card;
 }
 
+const MIX_WINDOWS = [['6m', 'Last 6 months'], ['all', 'All time']];
+
+// What this company's reported coding questions are like: difficulty split and most common topics. Counted from the questions listed
+// below, so it says nothing about which interview round a question came up in.
+function mixCard(mix) {
+  if (!mix) return null;
+  const options = MIX_WINDOWS.filter(([key]) => mix.windows[key]);
+  if (!options.length) return null;
+  const card = el('section', 'card');
+  const body = el('div', 'mix-body');
+  const buttons = el('div', 'chips');
+  const paint = (key) => {
+    const w = mix.windows[key];
+    const rows = el('div', 'mix-rows');
+    for (const [level, label] of [['easy', 'Easy'], ['medium', 'Medium'], ['hard', 'Hard']]) {
+      const row = el('div', 'mix-row');
+      const bar = el('progress', `mix-bar ${level}`);
+      bar.max = w.total;
+      bar.value = w[level];
+      bar.setAttribute('aria-label', `${label}: ${w[level]} of ${w.total} questions`);
+      row.append(el('span', 'mix-label', label), bar, el('span', 'mono muted', `${w[level]} (${Math.round((100 * w[level]) / w.total)}%)`));
+      rows.append(row);
+    }
+    const topics = el('div', 'chips');
+    for (const t of w.topics) topics.append(el('span', 'chip', `${t.name} ${t.n}`));
+    body.replaceChildren(el('p', 'muted', `${w.total} coding questions reported`), rows, el('strong', null, 'Most common topics'), topics);
+    for (const b of buttons.children) b.setAttribute('aria-pressed', String(b.dataset.key === key));
+  };
+  for (const [key, label] of options) {
+    const b = el('button', 'btn small', label);
+    b.type = 'button';
+    b.dataset.key = key;
+    b.addEventListener('click', () => paint(key));
+    buttons.append(b);
+  }
+  card.append(el('h2', null, 'Question mix'), buttons, body);
+  paint(options[0][0]);
+  return card;
+}
+
 function render(company) {
   document.title = `${company.name} · InterviewSyntax`;
   const back = el('a', 'back', '← All companies');
   back.href = '/';
   const heading = el('h1', null, company.name);
-  root.replaceChildren(back, heading, profileCard(company.profile));
+  root.replaceChildren(back, heading, profileCard(company.profile), ...[mixCard(company.mix)].filter(Boolean));
   attachCompany(heading, { slug, name: company.name }, (node) => heading.after(node));
 
   const available = CATEGORIES.filter((c) => company.categories[c.key] > 0);
