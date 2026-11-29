@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { indexCatalog } from '../js/course/catalog.js';
 import { createProgress, gradeQuiz, STORAGE_KEY } from '../js/course/progress.js';
@@ -55,8 +55,10 @@ describe('course index', () => {
     assert.ok(linked.size >= 40, `${linked.size} of ${questions.size} questions are linked from a lesson`);
   });
 
-  it('is the same list of lessons the Worker accepts progress for (roundwise-backend/src/user/lesson-slugs.ts)', () => {
-    const source = readFileSync(new URL('../../roundwise-backend/src/user/lesson-slugs.ts', import.meta.url), 'utf8');
+  // Needs the backend repo checked out next to this one (it is not there on Netlify, which builds this repo alone).
+  const workerList = new URL('../../roundwise-backend/src/user/lesson-slugs.ts', import.meta.url);
+  it('is the same list of lessons the Worker accepts progress for (roundwise-backend/src/user/lesson-slugs.ts)', { skip: !existsSync(workerList) && 'backend repo not checked out next to this one' }, () => {
+    const source = readFileSync(workerList, 'utf8');
     const theirs = [...source.matchAll(/^ {2}'([a-z0-9-]+)',\r?$/gm)].map((m) => m[1]);
     assert.deepEqual(theirs, catalog.lessons.map((l) => l.slug));
   });
