@@ -248,15 +248,10 @@ async function behavioralPanel(host) {
 
 const PANELS = { dsa: dsaPanel, hld: hldPanel, ai: aiPanel, behavioral: behavioralPanel };
 
-function profileCard(profile) {
-  const card = el('section', 'card');
-  const heading = el('h2', null, 'Interview rounds');
-  if (!profile) {
-    card.append(heading, el('p', 'muted', 'No rounds summary yet.'));
-    return card;
-  }
-  card.append(heading);
-  if (profile.summary) card.append(el('p', null, profile.summary));
+// The summary, numbered rounds, other steps, notes and sources of one profile (the default one or one role's).
+function profileBody(profile) {
+  const body = el('div', 'profile-body');
+  if (profile.summary) body.append(el('p', null, profile.summary));
   if (profile.rounds.length) {
     const steps = el('ol', 'steps');
     for (const round of profile.rounds) {
@@ -265,18 +260,71 @@ function profileCard(profile) {
       li.append(document.createTextNode(round.text));
       steps.append(li);
     }
-    card.append(steps);
+    body.append(steps);
   }
   if (profile.other_steps.length) {
     const other = el('ul', 'steps');
     for (const step of profile.other_steps) other.append(el('li', null, step));
-    card.append(el('strong', null, 'Other steps'), other);
+    body.append(el('strong', null, 'Other steps'), other);
   }
-  if (profile.notes) card.append(el('p', 'muted', profile.notes));
+  if (profile.notes) body.append(el('p', 'muted', profile.notes));
   const foot = el('div', 'chips');
   foot.append(el('span', 'mono muted', `Last checked ${profile.last_reviewed}`));
   profile.source_urls.forEach((url, i) => foot.append(link(url, `Source ${i + 1}`, 'chip')));
-  card.append(foot);
+  body.append(foot);
+  return body;
+}
+
+const DEFAULT_ROLE = 'Software engineer';
+
+// One tab per role that has data: the default profile first (labelled for software engineers), then each role the API returns.
+// With a single profile there is no tab bar, so a company without role data looks exactly as before.
+function profileCard(profile, roleProfiles = []) {
+  const card = el('section', 'card');
+  const heading = el('h2', null, 'Interview rounds');
+  const tabs = [...(profile ? [{ label: DEFAULT_ROLE, profile }] : []), ...roleProfiles.map((r) => ({ label: r.role, profile: r }))];
+  if (!tabs.length) {
+    card.append(heading, el('p', 'muted', 'No rounds summary yet.'));
+    return card;
+  }
+  card.append(heading);
+  if (tabs.length === 1) {
+    card.append(profileBody(tabs[0].profile));
+    return card;
+  }
+  const bar = el('div', 'role-tabs');
+  bar.setAttribute('role', 'tablist');
+  bar.setAttribute('aria-label', 'Interview rounds by role');
+  const panel = el('div', 'role-panel');
+  panel.setAttribute('role', 'tabpanel');
+  const buttons = tabs.map((tab, i) => {
+    const button = el('button', 'role-tab', tab.label);
+    button.type = 'button';
+    button.id = `role-tab-${i}`;
+    button.setAttribute('role', 'tab');
+    return button;
+  });
+  const select = (index, focus = false) => {
+    buttons.forEach((button, i) => {
+      button.setAttribute('aria-selected', String(i === index));
+      button.tabIndex = i === index ? 0 : -1;
+    });
+    panel.setAttribute('aria-labelledby', buttons[index].id);
+    panel.replaceChildren(profileBody(tabs[index].profile));
+    if (focus) buttons[index].focus();
+  };
+  buttons.forEach((button, i) => {
+    button.addEventListener('click', () => select(i));
+    button.addEventListener('keydown', (event) => {
+      const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: buttons.length - 1 }[event.key];
+      if (next === undefined) return;
+      event.preventDefault();
+      select((next + buttons.length) % buttons.length, true);
+    });
+  });
+  bar.append(...buttons);
+  card.append(bar, panel);
+  select(0);
   return card;
 }
 
@@ -325,7 +373,7 @@ function render(company) {
   const back = el('a', 'back', '← All companies');
   back.href = '/';
   const heading = el('h1', null, company.name);
-  root.replaceChildren(back, heading, profileCard(company.profile), ...[mixCard(company.mix)].filter(Boolean));
+  root.replaceChildren(back, heading, profileCard(company.profile, company.role_profiles ?? []), ...[mixCard(company.mix)].filter(Boolean));
   attachCompany(heading, { slug, name: company.name }, (node) => heading.after(node));
 
   const available = CATEGORIES.filter((c) => company.categories[c.key] > 0);
